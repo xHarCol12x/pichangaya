@@ -4,6 +4,12 @@ import { ValidationPipe } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 
 async function bootstrap() {
+  // Sentinel: Enforce presence of JWT_SECRET at startup
+  if (!process.env.JWT_SECRET) {
+    console.error('CRITICAL: JWT_SECRET environment variable is missing.');
+    process.exit(1);
+  }
+
   const app = await NestFactory.create(AppModule);
   
   // Enable cookie parsing for secure refresh tokens
