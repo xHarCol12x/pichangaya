@@ -3,32 +3,17 @@
 import React, { useState, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-    Users,
-    Activity,
-    AlertCircle,
-    Search,
-    Eye,
-    Edit2,
-    Play,
-    Pause,
-    DollarSign,
-    Loader2,
-    Download,
-    Plus,
-    Key,
-    LogIn,
-} from "lucide-react";
+import { Users, Activity, AlertCircle, Pause, DollarSign, Loader2 } from "lucide-react";
 import api, { audit, clearClientSession, plans as plansApi } from "@/lib/api";
 import { queryKeys } from "@/hooks/useQueries";
 import { PLAN_LABELS, PLAN_PRICES, type Tenant } from "@/components/super-admin/types";
-import { LiveCountdown } from "@/components/super-admin/LiveCountdown";
 import { PermissionsModal } from "@/components/super-admin/PermissionsModal";
 import { AuditLogsTab } from "@/components/super-admin/AuditLogsTab";
 import { TenantDetailModal } from "@/components/super-admin/TenantDetailModal";
 import { TenantEditModal } from "@/components/super-admin/TenantEditModal";
 import { CreateTenantModal } from "@/components/super-admin/CreateTenantModal";
 import { PlansManagementTab } from "@/components/super-admin/PlansManagementTab";
+import { TenantDirectory } from "@/components/super-admin/TenantDirectory";
 
 const TENANTS_QUERY_KEY = ["super-admin", "tenants"] as const;
 
@@ -231,143 +216,23 @@ function SuperAdminDashboardContent() {
                     </div>
 
                     {/* Directory Table */}
-                    <div className="glass rounded-3xl border border-slate-200 dark:border-white/5 overflow-hidden flex flex-col">
-                        <div className="p-4 sm:p-6 border-b border-slate-200 dark:border-white/5 flex flex-col xl:flex-row gap-4 justify-between items-start xl:items-center bg-slate-100 dark:bg-white/5">
-                            <div className="flex items-center gap-3">
-                                <h2 className="text-xl font-semibold text-slate-900 dark:text-white">Directorio de Clientes</h2>
-                                <span className="bg-slate-200 dark:bg-white/10 text-slate-900 dark:text-white text-xs font-bold px-2.5 py-1 rounded-full">{filteredTenants.length}</span>
-                            </div>
-
-                            <div className="flex flex-wrap gap-3 w-full xl:w-auto items-center">
-                                <div className="relative flex-1 min-w-[200px]">
-                                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 dark:text-slate-400" />
-                                    <input
-                                        type="text"
-                                        placeholder="Buscar cliente..."
-                                        value={searchTerm}
-                                        onChange={(e) => setSearchTerm(e.target.value)}
-                                        className="w-full bg-slate-100/50 dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl py-2 pl-9 pr-4 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-accent"
-                                    />
-                                </div>
-                                <select
-                                    value={filterPlan}
-                                    onChange={(e) => setFilterPlan(e.target.value)}
-                                    className="bg-slate-100/50 dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl py-2 px-4 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-accent"
-                                >
-                                    <option value="ALL">Todo Plan</option>
-                                    <option value="FREE_TRIAL">Prueba</option>
-                                    <option value="BASIC">Básico</option>
-                                    <option value="PRO">Pro</option>
-                                </select>
-                                <select
-                                    value={filterStatus}
-                                    onChange={(e) => setFilterStatus(e.target.value)}
-                                    className="bg-slate-100/50 dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl py-2 px-4 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-accent"
-                                >
-                                    <option value="ALL">Todo Estado</option>
-                                    <option value="ACTIVE">Activos</option>
-                                    <option value="SUSPENDED">Suspendidos</option>
-                                </select>
-                                <div className="flex items-center gap-2 ml-auto sm:ml-0">
-                                    <button
-                                        onClick={exportToCSV}
-                                        className="bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/10 rounded-xl py-2 px-3 text-sm focus:outline-none transition-colors flex items-center gap-2 h-[38px]"
-                                        title="Exportar directorio visible a CSV"
-                                    >
-                                        <Download className="w-4 h-4" />
-                                        <span className="hidden sm:inline">Exportar</span>
-                                    </button>
-                                    <button
-                                        onClick={() => setIsCreateModalOpen(true)}
-                                        className="bg-accent hover:bg-accent/90 text-slate-950 font-bold rounded-xl py-2 px-4 focus:outline-none transition-colors flex items-center gap-2 h-[38px] shadow-[0_0_15px_rgba(56,189,248,0.2)]"
-                                    >
-                                        <Plus className="w-4 h-4" />
-                                        Nuevo Cliente
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="overflow-x-auto w-full">
-                            <table className="w-full text-left border-collapse min-w-[800px]">
-                                <thead>
-                                    <tr className="border-b border-slate-200 dark:border-white/10 text-slate-400 dark:text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider bg-slate-100 dark:bg-slate-900/20">
-                                        <th className="p-4 font-medium pl-6">Cliente</th>
-                                        <th className="p-4 font-medium">Plan</th>
-                                        <th className="p-4 font-medium">Estado</th>
-                                        <th className="p-4 font-medium">Vencimiento</th>
-                                        <th className="p-4 font-medium pr-6 text-right">Acciones</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="text-sm">
-                                    {loading ? (
-                                        <tr><td colSpan={5} className="p-8 text-center text-slate-400 dark:text-slate-500"><Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />Cargando clientes...</td></tr>
-                                    ) : filteredTenants.length === 0 ? (
-                                        <tr><td colSpan={5} className="p-8 text-center text-slate-400 dark:text-slate-500">No se encontraron clientes que coincidan con los filtros.</td></tr>
-                                    ) : (
-                                        filteredTenants.map((tenant) => {
-                                            const isExpired = tenant.subscriptionEndsAt && new Date(tenant.subscriptionEndsAt) <= new Date();
-                                            const [statusText, statusClass, dotClass] = !tenant.isActive
-                                                ? ["Suspendido", "bg-red-500/10 text-red-400 border-red-500/20", "bg-red-500"]
-                                                : isExpired
-                                                    ? ["Expirado", "bg-orange-500/10 text-orange-400 border-orange-500/20", "bg-orange-500"]
-                                                    : ["Activo", "bg-green-500/10 text-green-400 border-green-500/20", "bg-green-400"];
-
-                                            return (
-                                                <tr key={tenant.id} className="border-b border-slate-200 dark:border-white/5 hover:bg-slate-100 dark:bg-white/5 transition-colors group">
-                                                    <td className="p-4 pl-6">
-                                                        <div className="font-bold text-slate-900 dark:text-white text-base">{tenant.name || "Sin nombre"}</div>
-                                                        <div className="text-xs text-slate-400 dark:text-slate-500 dark:text-slate-400">{tenant.email}</div>
-                                                        <div className="text-[10px] text-slate-600 font-mono mt-1">ID: {tenant.id.split("-")[0]}...</div>
-                                                    </td>
-                                                    <td className="p-4">
-                                                        <span className="px-2.5 py-1 rounded-full text-[10px] uppercase font-black tracking-widest bg-accent/10 text-accent border border-accent/20">
-                                                            {PLAN_LABELS[tenant.plan] ?? tenant.plan}
-                                                        </span>
-                                                    </td>
-                                                    <td className="p-4">
-                                                        <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border inline-flex items-center gap-1.5 ${statusClass}`}>
-                                                            <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} />
-                                                            {statusText}
-                                                        </span>
-                                                    </td>
-                                                    <td className="p-4 text-slate-700 dark:text-slate-300">
-                                                        {tenant.subscriptionEndsAt ? (
-                                                            <div className="flex flex-col">
-                                                                <span>{new Date(tenant.subscriptionEndsAt).toLocaleDateString("es-PE", { day: "2-digit", month: "short", year: "numeric" })}</span>
-                                                                <span className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">
-                                                                    {new Date(tenant.subscriptionEndsAt) <= new Date()
-                                                                        ? <span className="text-red-400 font-bold">Expirado</span>
-                                                                        : <LiveCountdown targetDate={tenant.subscriptionEndsAt} compact />}
-                                                                </span>
-                                                            </div>
-                                                        ) : (
-                                                            <span className="text-accent/60 italic text-xs">No expira (Ilimitado)</span>
-                                                        )}
-                                                    </td>
-                                                    <td className="p-4 pr-6 text-right">
-                                                        <div className="flex items-center justify-end gap-2 transition-opacity">
-                                                            <button onClick={() => setManagePermissionsTenant(tenant)} className="p-2 text-cyan-400 hover:text-slate-900 dark:text-white bg-cyan-400/10 hover:bg-cyan-400/20 rounded-xl transition-colors" title="Gestionar Reglas y Permisos Especiales"><Key className="w-4 h-4" /></button>
-                                                            <button onClick={() => handleImpersonate(tenant)} className="p-2 text-indigo-400 hover:text-slate-900 dark:text-white bg-indigo-400/10 hover:bg-indigo-400/20 rounded-xl transition-colors" title="Entrar como este cliente (Impersonate)"><LogIn className="w-4 h-4" /></button>
-                                                            <button onClick={() => setDetailTenant(tenant)} className="p-2 text-slate-400 dark:text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors" title="Ver detalles"><Eye className="w-4 h-4" /></button>
-                                                            <button onClick={() => setEditTenant(tenant)} className="p-2 text-accent hover:text-slate-900 dark:text-white bg-accent/10 hover:bg-accent/20 rounded-xl transition-colors" title="Editar plan y suscripción"><Edit2 className="w-4 h-4" /></button>
-                                                            <button
-                                                                onClick={() => toggleTenantStatus(tenant)}
-                                                                className={`p-2 rounded-xl transition-colors ${tenant.isActive ? "text-orange-400 hover:text-slate-900 dark:text-white bg-orange-400/10 hover:bg-orange-400/20" : "text-green-400 hover:text-slate-900 dark:text-white bg-green-400/10 hover:bg-green-400/20"}`}
-                                                                title={tenant.isActive ? "Suspender cuenta" : "Activar cuenta"}
-                                                            >
-                                                                {tenant.isActive ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                                                            </button>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
+                    <TenantDirectory
+                        tenants={filteredTenants}
+                        loading={loading}
+                        searchTerm={searchTerm}
+                        setSearchTerm={setSearchTerm}
+                        filterPlan={filterPlan}
+                        setFilterPlan={setFilterPlan}
+                        filterStatus={filterStatus}
+                        setFilterStatus={setFilterStatus}
+                        onExport={exportToCSV}
+                        onCreate={() => setIsCreateModalOpen(true)}
+                        onPermissions={setManagePermissionsTenant}
+                        onImpersonate={handleImpersonate}
+                        onDetail={setDetailTenant}
+                        onEdit={setEditTenant}
+                        onToggleStatus={toggleTenantStatus}
+                    />
 
                     {detailTenant && (
                         <TenantDetailModal

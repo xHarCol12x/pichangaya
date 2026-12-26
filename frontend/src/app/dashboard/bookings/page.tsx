@@ -2,18 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
-import {
-    Plus,
-    Edit2,
-    Trash2,
-    Calendar as CalendarIcon,
-    MapPin,
-    Loader2,
-    AlertCircle,
-    ChevronLeft,
-    ChevronRight,
-    Lock,
-} from "lucide-react";
+import { Plus, Calendar as CalendarIcon, Loader2, AlertCircle, ChevronLeft, ChevronRight, Lock } from "lucide-react";
 import { bookings as bookingsApi } from "@/lib/api";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import UpgradeModal from "@/components/ui/UpgradeModal";
@@ -21,7 +10,6 @@ import BookingFormModal from "@/components/bookings/BookingFormModal";
 import BookingDetailModal from "@/components/bookings/BookingDetailModal";
 import { useVenue } from "@/context/VenueContext";
 import NoVenuePlaceholder from "@/components/dashboard/NoVenuePlaceholder";
-import StatusBadge from "@/components/ui/StatusBadge";
 import {
     queryKeys,
     useBookingsQuery,
@@ -31,6 +19,9 @@ import {
     type PaginatedBookingsResponse,
 } from "@/hooks/useQueries";
 import type { Booking, Field, Client, PlanType, BookingStatus } from "@/types";
+import { BookingCards } from "@/components/bookings/BookingCards";
+import { BookingsTable } from "@/components/bookings/BookingsTable";
+import { parseFeatureOverrides } from "@/lib/feature-overrides";
 
 interface BookingFormPayload {
     scheduleChanged?: boolean;
@@ -110,18 +101,10 @@ export default function BookingsPage() {
 
     const userPlan = String(currentUser?.plan || "basic").toLowerCase() as PlanType;
     const planPermissions = currentUser?.planPermissions || {};
-    const featureOverrides = useMemo(() => {
-        const raw = currentUser?.featureOverrides;
-        if (!raw) return {};
-        if (typeof raw === "string") {
-            try {
-                return JSON.parse(raw);
-            } catch {
-                return {};
-            }
-        }
-        return raw;
-    }, [currentUser?.featureOverrides]);
+    const featureOverrides = useMemo(
+        () => parseFeatureOverrides(currentUser?.featureOverrides),
+        [currentUser?.featureOverrides],
+    );
 
     const invalidateBookings = async () => {
         await Promise.all([
@@ -210,29 +193,6 @@ export default function BookingsPage() {
         setIsModalOpen(true);
     };
 
-    const formatDateStr = (isoString: string) => {
-        return new Date(isoString).toLocaleDateString("es-ES", {
-            weekday: "short",
-            month: "short",
-            day: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-        });
-    };
-
-    const getStatusColor = (status: string) => {
-        switch (status) {
-            case "CONFIRMED":
-                return "bg-emerald-500/20 text-emerald-400 border-emerald-500/20";
-            case "PENDING":
-                return "bg-amber-500/20 text-amber-400 border-amber-500/20";
-            case "CANCELLED":
-                return "bg-red-500/20 text-red-400 border-red-500/20";
-            default:
-                return "bg-slate-500/20 text-slate-400 border-slate-500/20";
-        }
-    };
-
     const isInitialLoading =
         isLoadingVenues || (Boolean(selectedVenueId) && (isLoadingFields || (isLoadingBookings && !paginatedRes)));
 
@@ -295,132 +255,23 @@ export default function BookingsPage() {
                     </div>
                 ) : (
                     <>
-                        <div className="block lg:hidden divide-y divide-white/5">
-                            {bookings.map((booking) => {
-                                const isCompleted = new Date(booking.endTime) < new Date();
-                                const isCancelled = booking.status === "CANCELLED";
-                                return (
-                                    <div key={booking.id} className={`p-6 flex flex-col gap-4 ${isCancelled ? "opacity-50 grayscale" : isCompleted ? "opacity-70" : "bg-white/[0.01]"}`}>
-                                        <div className="flex items-center justify-between">
-                                            <div className="flex items-center gap-3">
-                                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xs font-black border ${isCancelled ? "bg-red-500/10 border-red-500/20 text-red-400" : "bg-[#cafd00]/10 border-[#cafd00]/20 text-[#cafd00]"}`}>
-                                                    {booking.client?.name.split(" ").map((w: string) => w[0]).join("").slice(0, 2).toUpperCase() || "??"}
-                                                </div>
-                                                <div>
-                                                    <p className="text-white font-black text-sm uppercase tracking-tight truncate max-w-[140px]">{booking.client?.name || "Invitado"}</p>
-                                                    <p className="text-[#adaaaa] text-[10px] font-mono mt-0.5">{booking.client?.phone || "Sin teléfono"}</p>
-                                                </div>
-                                            </div>
-                                            <span className={`text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-lg border ${getStatusColor(booking.status)}`}>
-                                                {booking.status === "CONFIRMED" ? "Confirmada" : booking.status === "PENDING" ? "Pendiente" : "Cancelada"}
-                                            </span>
-                                        </div>
+                        <BookingCards
+                            bookings={bookings}
+                            canDelete={canDeleteBookings}
+                            isSubmitting={isSubmitting}
+                            onView={setBookingToView}
+                            onEdit={openEditModal}
+                            onDelete={setBookingToDelete}
+                        />
 
-                                        <div className="grid grid-cols-2 gap-4 py-4 border-y border-white/5">
-                                            <div>
-                                                <span className="text-[9px] text-[#777575] font-black uppercase tracking-widest block mb-1">Cancha y Horario</span>
-                                                <p className="text-white text-xs font-bold truncate">{booking.field?.name.toUpperCase()}</p>
-                                                <p className="text-[#adaaaa] text-[10px] font-mono mt-0.5">{formatDateStr(booking.startTime)}</p>
-                                            </div>
-                                            <div className="text-right">
-                                                <span className="text-[9px] text-[#777575] font-black uppercase tracking-widest block mb-1">Inversión</span>
-                                                <p className="text-[#cafd00] text-lg font-black font-space-grotesk leading-none">S/ {booking.totalPrice}</p>
-                                                {booking.paymentMethod && <span className="text-[9px] text-slate-500 uppercase font-black mt-1 block">{booking.paymentMethod}</span>}
-                                            </div>
-                                        </div>
-
-                                        <div className="flex gap-2">
-                                            <button onClick={() => setBookingToView(booking)} className="flex-1 bg-white/5 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-white transition-all active:scale-95 border border-white/5">Ver</button>
-                                            <button onClick={() => openEditModal(booking)} className="flex-1 bg-white/5 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-white transition-all active:scale-95 border border-white/5">Editar</button>
-
-                                            {canDeleteBookings && (
-                                                <button onClick={() => setBookingToDelete(booking)} disabled={isSubmitting} className="p-3 rounded-xl bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-all active:scale-95 border border-red-500/20">
-                                                    {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-
-                        <div className="hidden lg:block overflow-x-auto text-left no-scrollbar">
-                            <table className="w-full min-w-[1000px]">
-                                <thead>
-                                    <tr className="border-b border-white/5 text-[#adaaaa] text-[10px] font-black uppercase tracking-[0.2em] bg-white/[0.02]">
-                                        <th className="p-6 pl-8">Cancha</th>
-                                        <th className="p-6">Cliente</th>
-                                        <th className="p-6">Fecha</th>
-                                        <th className="p-6">Horario</th>
-                                        <th className="p-6">Total</th>
-                                        <th className="p-6 text-center">Estado</th>
-                                        <th className="p-6 pr-8 text-right">Acciones</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-white/5">
-                                    {bookings.map((booking) => {
-                                        const isCompleted = new Date(booking.endTime) < new Date();
-                                        const isCancelled = booking.status === "CANCELLED";
-                                        let rowStyle = "hover:bg-white/[0.03] transition-all group";
-                                        if (isCancelled) rowStyle += " opacity-40 grayscale";
-                                        else if (isCompleted) rowStyle += " opacity-60";
-                                        return (
-                                            <tr key={booking.id} className={rowStyle}>
-                                                <td className="p-6 pl-8">
-                                                    <div className="flex items-center gap-3">
-                                                        <MapPin className="w-4 h-4 text-[#cafd00] opacity-50" />
-                                                        <span className="font-black text-white text-sm tracking-tight">{booking.field?.name.toUpperCase()}</span>
-                                                    </div>
-                                                </td>
-                                                <td className="p-6">
-                                                    {booking.client ? (
-                                                        <div className="flex items-center gap-3">
-                                                            <div className="w-9 h-9 rounded-xl bg-accent/10 flex items-center justify-center text-[10px] font-black text-accent border border-accent/20">
-                                                                {booking.client.name.split(" ").map((w: string) => w[0]).join("").slice(0, 2).toUpperCase()}
-                                                            </div>
-                                                            <div className="min-w-0">
-                                                                <p className="text-white text-sm font-bold truncate max-w-[150px] tracking-tight">{booking.client.name}</p>
-                                                                <p className="text-slate-500 font-mono text-[10px] mt-0.5">{booking.client.phone}</p>
-                                                            </div>
-                                                        </div>
-                                                    ) : (
-                                                        <span className="text-slate-600 text-xs font-bold uppercase tracking-widest">Sin cliente</span>
-                                                    )}
-                                                </td>
-                                                <td className="p-6 text-slate-300 text-sm font-medium">{formatDateStr(booking.startTime)}</td>
-                                                <td className="p-6">
-                                                    <div className="flex items-center gap-2 text-white font-mono text-sm">
-                                                        <span className="font-black">{new Date(booking.startTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                                                        <span className="text-slate-600">→</span>
-                                                        <span className="text-slate-400">{new Date(booking.endTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                                                    </div>
-                                                </td>
-                                                <td className="p-6">
-                                                    <div className="flex flex-col">
-                                                        <span className="text-white font-black font-space-grotesk text-lg leading-none">S/ {booking.totalPrice}</span>
-                                                        {booking.paymentMethod && <span className="text-[9px] text-[#cafd00] font-black uppercase tracking-widest mt-1">{booking.paymentMethod}</span>}
-                                                    </div>
-                                                </td>
-                                                <td className="p-6 text-center">
-                                                    <StatusBadge status={booking.status} />
-                                                </td>
-                                                <td className="p-6 pr-8 text-right">
-                                                    <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-all translate-x-4 group-hover:translate-x-0">
-                                                        <button onClick={() => setBookingToView(booking)} className="p-2.5 hover:bg-white/10 rounded-xl text-slate-500 hover:text-white transition-colors" title="Ver"><ChevronRight className="w-4 h-4" /></button>
-                                                        <button onClick={() => openEditModal(booking)} className="p-2.5 hover:bg-white/10 rounded-xl text-slate-500 hover:text-white transition-colors" title="Editar"><Edit2 className="w-4 h-4" /></button>
-                                                        {canDeleteBookings && (
-                                                            <button onClick={() => setBookingToDelete(booking)} disabled={isSubmitting} className="p-2.5 hover:bg-red-500/20 rounded-xl text-slate-500 hover:text-red-400 transition-colors" title="Eliminar">
-                                                                {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                                                            </button>
-                                                        )}
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
+                        <BookingsTable
+                            bookings={bookings}
+                            canDelete={canDeleteBookings}
+                            isSubmitting={isSubmitting}
+                            onView={setBookingToView}
+                            onEdit={openEditModal}
+                            onDelete={setBookingToDelete}
+                        />
                     </>
                 )}
 
