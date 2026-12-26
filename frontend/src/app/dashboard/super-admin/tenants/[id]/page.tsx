@@ -7,7 +7,7 @@ import {
     TrendingUp, Users, Clock, Save, AlertCircle,
     CreditCard, ShieldCheck, Ban
 } from "lucide-react";
-import api from "@/lib/api";
+import api, { getApiErrorMessage } from "@/lib/api";
 
 const PLAN_LABELS: Record<string, string> = {
     FREE_TRIAL: 'Prueba Gratis',
@@ -68,7 +68,7 @@ export default function TenantManagePage() {
             setIsActive(data.isActive);
             setSubscriptionEndsAt(
                 data.subscriptionEndsAt
-                    ? new Date(data.subscriptionEndsAt).toISOString().split('T')[0]
+                    ? new Date(data.subscriptionEndsAt).toLocaleDateString('en-CA', { timeZone: 'America/Lima' })
                     : ''
             );
         } catch (e) {
@@ -89,7 +89,7 @@ export default function TenantManagePage() {
             const payload: any = {
                 plan: selectedPlan,
                 isActive,
-                subscriptionEndsAt: subscriptionEndsAt || null,
+                subscriptionEndsAt: subscriptionEndsAt ? `${subscriptionEndsAt}T23:59:59-05:00` : null,
             };
 
             if (extendDays && parseInt(extendDays) > 0) {
@@ -102,7 +102,7 @@ export default function TenantManagePage() {
             setExtendDays('');
             showToast('Suscripción actualizada correctamente', 'success');
         } catch (e) {
-            showToast('Error al guardar los cambios', 'error');
+            showToast(getApiErrorMessage(e, 'Error al guardar los cambios'), 'error');
         } finally {
             setSaving(false);
         }

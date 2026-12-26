@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { AlertCircle, Key, Loader2, Plus, Save, X } from "lucide-react";
-import api from "@/lib/api";
+import api, { getApiErrorMessage } from "@/lib/api";
 import type { Tenant } from "./types";
 
 interface CreateTenantModalProps {
@@ -22,7 +22,12 @@ export function CreateTenantModal({ onClose, onCreated }: CreateTenantModalProps
     const generatePassword = () => {
         const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*";
         let pass = "";
-        for (let i = 0; i < 12; i++) pass += chars.charAt(Math.floor(Math.random() * chars.length));
+        // Multiples of the alphabet only: a plain modulo would favor the first characters
+        const limit = 256 - (256 % chars.length);
+        while (pass.length < 16) {
+            const [byte] = crypto.getRandomValues(new Uint8Array(1));
+            if (byte < limit) pass += chars[byte % chars.length];
+        }
         setPassword(pass);
     };
 
@@ -37,13 +42,13 @@ export function CreateTenantModal({ onClose, onCreated }: CreateTenantModalProps
                 email,
                 passwordStr,
                 plan,
-                subscriptionEndsAt: subscriptionEndsAt ? new Date(subscriptionEndsAt).toISOString() : null,
+                subscriptionEndsAt: subscriptionEndsAt ? `${subscriptionEndsAt}T23:59:59-05:00` : null,
             };
             const { data } = await api.post("/users/tenants/manual", body);
             onCreated(data);
         } catch (err: any) {
             console.error("Error creating tenant", err);
-            setError(err.response?.data?.message || "Ocurrió un error al crear la cuenta");
+            setError(getApiErrorMessage(err, "Ocurrió un error al crear la cuenta"));
             setLoading(false);
         }
     };
@@ -103,6 +108,7 @@ export function CreateTenantModal({ onClose, onCreated }: CreateTenantModalProps
                         <div className="flex gap-2">
                             <input
                                 required
+                                minLength={8}
                                 type="text"
                                 value={passwordStr}
                                 onChange={(e) => setPassword(e.target.value)}

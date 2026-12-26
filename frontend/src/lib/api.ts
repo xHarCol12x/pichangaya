@@ -23,6 +23,13 @@ export interface ClientsQueryParams {
 /** `proxy.ts` never sends this URL back to the dashboard, even if a rejected cookie is still there. */
 export const SESSION_EXPIRED_PATH = '/login?session=expired';
 
+/** Message the API wrote for the user, or `fallback` when there is none. */
+export function getApiErrorMessage(error: unknown, fallback: string): string {
+    const message = axios.isAxiosError(error) ? error.response?.data?.message : undefined;
+    if (Array.isArray(message)) return message.join('. ');
+    return typeof message === 'string' && message ? message : fallback;
+}
+
 export function isUnauthorizedError(error: unknown): boolean {
     return axios.isAxiosError(error) && error.response?.status === 401;
 }
@@ -207,6 +214,23 @@ export const plans = {
     getAllAdmin: () => api.get('/plans/all'),
     update: (id: string, data: any) => api.patch(`/plans/${id}`, data),
     create: (data: any) => api.post('/plans', data),
+};
+
+export type AnalyticsDays = 7 | 30;
+
+export interface AnalyticsSummary {
+    days: number;
+    daily: Array<{ date: string; bookings: number; revenue: number }>;
+    hourly: Array<{ hour: number; bookings: number }>;
+    peak: { weekday: number; hour: number; bookings: number } | null;
+    totals: { bookings: number; revenue: number; cancelled: number };
+    growthPct: number | null;
+    forecast: Array<{ date: string; expected: number; booked: number }> | null;
+}
+
+export const analytics = {
+    getSummary: (days: AnalyticsDays, venueId?: string) =>
+        api.get<AnalyticsSummary>('/analytics/summary', { params: cleanParams({ days, venueId }) }),
 };
 
 export const audit = {

@@ -19,7 +19,6 @@ import type {
     LayoutItem,
     UserFeatureOverrides,
     DashboardStats,
-    PredictionData,
 } from "@/types";
 import {
     queryKeys,
@@ -491,18 +490,6 @@ const DashboardPage = () => {
         return Object.values(dataMap);
     }, [dateFilteredBookings, globalDateRange, now]);
 
-    const prediction = useMemo((): PredictionData => {
-        const weekend = allBookings.filter((b) => {
-            const d = new Date(b.startTime);
-            return d.getDay() === 6 || d.getDay() === 0;
-        });
-        const avg =
-            weekend.length > 0
-                ? Math.round(weekend.reduce((s, b) => s + Number(b.totalPrice || 0), 0) / Math.max(weekend.length, 1))
-                : 0;
-        return { pct: "+18%", avg: formatCurrency(avg || 800), text: "Alta demanda proyectada para este fin de semana" };
-    }, [allBookings]);
-
     const liveFields = useMemo((): LiveField[] => {
         const fieldsArray = Array.isArray(allFields) ? allFields : [];
         return fieldsArray.map((field) => {
@@ -643,7 +630,7 @@ const DashboardPage = () => {
                             <div className="w-full overflow-hidden">
                                 <RevenueChartWidget globalDateRange={globalDateRange} stats={stats} chartData={chartData} />
                             </div>
-                            <AiInsightWidget plan={plan} prediction={prediction} />
+                            <AiInsightWidget plan={plan} venueId={selectedVenueId} />
                             <LiveFieldsWidget liveFields={liveFields} handleLiveAction={handleLiveAction} setShowQuickBooking={setShowQuickBooking} />
                             <UpcomingBookingsWidget
                                 filteredUpcoming={filteredUpcoming}
@@ -704,7 +691,7 @@ const DashboardPage = () => {
                             </div>
                             <div key="ai" className={isEditMode ? "cursor-move glass-hover group" : ""}>
                                 {isEditMode && <div className="drag-handle"><GripVertical className="w-4 h-4" /></div>}
-                                <AiInsightWidget plan={plan} prediction={prediction} />
+                                <AiInsightWidget plan={plan} venueId={selectedVenueId} />
                             </div>
                         </ResponsiveGridLayout>
                     </div>

@@ -5,8 +5,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Edit2, Trash2, MapPin, Loader2, AlertCircle, Lock, X, Navigation, TrendingUp } from "lucide-react";
 import { useVenue } from "@/context/VenueContext";
 
-import { venues, fields as fieldsApi } from "@/lib/api";
+import { venues, getApiErrorMessage, fields as fieldsApi } from "@/lib/api";
 import { queryKeys, useCurrentUser, useFieldsQuery } from "@/hooks/useQueries";
+import { Toaster, toast } from "sonner";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import FieldMiniMap from "@/components/fields/FieldMiniMap";
 import CustomSelect from "@/components/ui/CustomSelect";
@@ -96,7 +97,7 @@ export default function FieldsPage() {
             setFieldToDelete(null);
             await invalidateFields();
         } catch (error) {
-            console.error("Error deleting field", error);
+            toast.error(getApiErrorMessage(error, "No se pudo eliminar la cancha."));
         }
     };
 
@@ -461,6 +462,7 @@ export default function FieldsPage() {
                 </div>
             )}
 
+            <Toaster theme="dark" position="top-center" richColors />
             <ConfirmModal
                 isOpen={!!fieldToDelete}
                 onClose={() => setFieldToDelete(null)}

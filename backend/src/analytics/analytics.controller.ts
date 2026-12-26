@@ -1,5 +1,6 @@
-import { Controller, Get, UseGuards, Request } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards, Request } from '@nestjs/common';
 import { AnalyticsService } from './analytics.service';
+import { AnalyticsSummaryQueryDto } from './dto/analytics-summary-query.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequireTenantGuard } from '../auth/require-tenant.guard';
 import { PlanPermissionGuard, RequirePlanPermission } from '../plans/plan-permission.guard';
@@ -16,6 +17,12 @@ export class AnalyticsController {
     @Get('dashboard')
     getDashboardStats(@Request() req) {
         return this.analyticsService.getDashboardStats(req.user.tenantId);
+    }
+
+    @RequirePlanPermission('canUsePredictiveAI')
+    @Get('summary')
+    getSummary(@Request() req, @Query() query: AnalyticsSummaryQueryDto) {
+        return this.analyticsService.getSummary(req.user.tenantId, query.days, query.venueId);
     }
 
     @RequirePlanPermission('canUsePredictiveAI')

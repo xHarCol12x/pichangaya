@@ -9,12 +9,6 @@ export interface DashboardStats {
     occupancy: number;
 }
 
-export interface PredictionData {
-    pct: string;
-    avg: string;
-    text: string;
-}
-
 export interface LayoutItem {
     i: string;
     x: number;

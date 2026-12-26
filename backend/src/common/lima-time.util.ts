@@ -39,3 +39,13 @@ export function limaMonthRange(now: Date = new Date()): InstantRange {
 export function toLimaIso(instant: Date): string {
   return `${new Date(instant.getTime() - LIMA_OFFSET_MS).toISOString().slice(0, 19)}-05:00`;
 }
+
+/** Lima calendar day of an instant, as YYYY-MM-DD. */
+export function limaDate(instant: Date = new Date()): string {
+  return toLimaIso(instant).slice(0, 10);
+}
+
+/** Moves a YYYY-MM-DD day by whole days. */
+export function addDays(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00.000Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}

@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { AlertCircle, Calendar, Loader2, Save, X } from "lucide-react";
-import api from "@/lib/api";
+import api, { getApiErrorMessage } from "@/lib/api";
 import type { Tenant } from "./types";
 
 interface TenantEditModalProps {
@@ -32,7 +32,7 @@ export function TenantEditModal({ tenant, onClose, onSaved }: TenantEditModalPro
             onSaved(data);
         } catch (err: any) {
             console.error("Error saving tenant", err);
-            setError(err.response?.data?.message || "Ocurrió un error al actualizar el cliente");
+            setError(getApiErrorMessage(err, "Ocurrió un error al actualizar el cliente"));
             setLoading(false);
         }
     };

@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Edit2, MapPin, Loader2, Navigation, Map as MapIcon, X, AlertCircle } from "lucide-react";
 import { useVenue, type Venue } from "@/context/VenueContext";
-import { venues as venuesApi } from "@/lib/api";
+import { getApiErrorMessage, venues as venuesApi } from "@/lib/api";
 import { queryKeys, useCurrentUser } from "@/hooks/useQueries";
+import { Toaster, toast } from "sonner";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import UpgradeModal from "@/components/ui/UpgradeModal";
 
@@ -89,7 +90,7 @@ export default function VenuesPage() {
             await queryClient.invalidateQueries({ queryKey: queryKeys.venues });
             setVenueToDelete(null);
         } catch (error) {
-            console.error(error);
+            toast.error(getApiErrorMessage(error, "No se pudo eliminar la sede."));
         } finally {
             setIsSubmitting(false);
         }
@@ -256,6 +257,7 @@ export default function VenuesPage() {
                 </div>
             )}
 
+            <Toaster theme="dark" position="top-center" richColors />
             <ConfirmModal
                 isOpen={!!venueToDelete}
                 onClose={() => setVenueToDelete(null)}

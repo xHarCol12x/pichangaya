@@ -210,7 +210,7 @@ const SidebarInner = () => {
         }
 
         if (isProOrEnterprise || overrides.canUsePredictiveAI || planPermissions.canUsePredictiveAI) {
-            baseMenu.push({ icon: BrainCircuit, label: "IA Predictiva", href: "/dashboard/analytics" });
+            baseMenu.push({ icon: BrainCircuit, label: "Análisis de demanda", href: "/dashboard/analytics" });
         }
 
         baseMenu.push({ icon: Settings, label: "Configuración", href: "/dashboard/settings" });

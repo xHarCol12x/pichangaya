@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { Edit2, Loader2, Plus, Save, X } from "lucide-react";
-import api from "@/lib/api";
+import api, { getApiErrorMessage } from "@/lib/api";
 
 interface PlanFormModalProps {
     plan?: any;
@@ -83,7 +83,7 @@ export function PlanFormModal({ plan, onClose, onUpdated }: PlanFormModalProps) 
             onUpdated();
         } catch (error: any) {
             console.error(error);
-            alert(error.response?.data?.message || "Error al guardar el plan");
+            alert(getApiErrorMessage(error, "Error al guardar el plan"));
         } finally {
             setLoading(false);
         }
