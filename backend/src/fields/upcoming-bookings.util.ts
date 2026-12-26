@@ -25,7 +25,7 @@ export async function assertNoUpcomingBookings(
     });
     if (count > 0) {
         throw new ConflictException(
-            `No se puede eliminar ${subject}: tiene ${count} ${count === 1 ? 'reserva pendiente' : 'reservas pendientes'} de jugar. Cancélalas o muévelas primero.`,
+            `No se puede eliminar ${subject}: tiene ${count} ${count === 1 ? 'reserva pendiente' : 'reservas pendientes'} de jugar. ${count === 1 ? 'Cancélala o muévela' : 'Cancélalas o muévelas'} primero.`,
         );
     }
 }
