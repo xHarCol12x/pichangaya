@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import { Loader2, Calendar as CalendarIcon, MapPin, Search, Phone, Check, CreditCard, Banknote, Smartphone, DollarSign, X } from "lucide-react";
+import { useClientPicker } from "@/hooks/useClientPicker";
+import type { Client } from "@/types";
 import FieldMiniMap from "@/components/fields/FieldMiniMap";
 
 interface BookingFormModalProps {
@@ -37,7 +39,7 @@ export default function BookingFormModal({
         if (isEditMode && bookingToEdit) {
             return {
                 fieldId: bookingToEdit.fieldId,
-                startTime: new Date(bookingToEdit.startTime).toISOString().slice(0, 16),
+                startTime: formatDateTime(new Date(bookingToEdit.startTime)),
                 duration: Math.round((new Date(bookingToEdit.endTime).getTime() - new Date(bookingToEdit.startTime).getTime()) / 60000),
                 status: bookingToEdit.status,
                 totalPrice: Number(bookingToEdit.totalPrice),
@@ -61,17 +63,30 @@ export default function BookingFormModal({
         };
     };
 
-    const [form, setForm] = useState(getInitialForm());
+    const [initialForm] = useState(getInitialForm);
+    const [form, setForm] = useState(initialForm);
+    const [selectedClient, setSelectedClient] = useState<Client | null>(bookingToEdit?.client ?? null);
+    const { clients, isSearching } = useClientPicker(clientsList, clientSearch, selectedClient);
+    const matchingClients = clients.filter(c => c.name.toLowerCase().includes(clientSearch.trim().toLowerCase()) || c.phone.includes(clientSearch.trim()));
+
+    const scheduleChanged =
+        !isEditMode ||
+        form.fieldId !== initialForm.fieldId ||
+        form.startTime !== initialForm.startTime ||
+        form.duration !== initialForm.duration;
 
     const activeField = fields.find(f => f.id === form.fieldId);
 
     // Calculate duration whenever times change
     useEffect(() => {
-        if (activeField && form.duration) {
+        if (!scheduleChanged) {
+            // The agreed price stands until the field or the times change
+            setForm(prev => ({ ...prev, totalPrice: initialForm.totalPrice }));
+        } else if (activeField && form.duration) {
             const price = (activeField.pricePerHour * (form.duration / 60));
             setForm(prev => ({ ...prev, totalPrice: price }));
         }
-    }, [form.startTime, form.duration, form.fieldId, fields, activeField]);
+    }, [form.startTime, form.duration, form.fieldId, fields, activeField, scheduleChanged, initialForm.totalPrice]);
 
 
     const handleSave = async (e: React.FormEvent) => {
@@ -81,7 +96,7 @@ export default function BookingFormModal({
         const selectedStart = new Date(form.startTime);
         const now = new Date();
         
-        if (selectedStart < now) {
+        if (scheduleChanged && selectedStart < now) {
             alert("⚠️ No puedes programar una reserva para una hora que ya pasó.");
             return;
         }
@@ -92,7 +107,8 @@ export default function BookingFormModal({
             // This ensures it's sent with timezone information or as UTC
             const dataToSave = {
                 ...form,
-                startTime: new Date(form.startTime).toISOString()
+                startTime: new Date(form.startTime).toISOString(),
+                scheduleChanged,
             };
 
             const savedItem = await saveBookingApi(dataToSave, isEditMode ? bookingToEdit?.id : undefined);
@@ -204,13 +220,13 @@ export default function BookingFormModal({
                             {form.clientId ? (
                                 <div className="flex items-center gap-3 bg-accent/5 border border-accent/30 rounded-xl p-3">
                                     <div className="w-9 h-9 rounded-xl bg-accent/20 flex items-center justify-center text-xs font-black text-accent flex-shrink-0">
-                                        {clientsList.find(c => c.id === form.clientId)?.name?.split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase() || '?'}
+                                        {clients.find(c => c.id === form.clientId)?.name?.split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase() || '?'}
                                     </div>
                                     <div className="flex-1 min-w-0">
-                                        <p className="text-slate-900 dark:text-white font-bold text-sm truncate">{clientsList.find(c => c.id === form.clientId)?.name}</p>
+                                        <p className="text-slate-900 dark:text-white font-bold text-sm truncate">{clients.find(c => c.id === form.clientId)?.name}</p>
                                         <p className="text-slate-500 dark:text-slate-400 text-xs flex items-center gap-1">
                                             <Phone className="w-3 h-3" />
-                                            {clientsList.find(c => c.id === form.clientId)?.phone}
+                                            {clients.find(c => c.id === form.clientId)?.phone}
                                         </p>
                                     </div>
                                     <button type="button" onClick={() => setForm({ ...form, clientId: "" })} className="p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-white/10 rounded-full transition-colors">
@@ -231,14 +247,13 @@ export default function BookingFormModal({
                                     />
                                     {showClientDropdown && (
                                         <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-xl overflow-hidden z-20 shadow-2xl max-h-48 overflow-y-auto">
-                                            {clientsList
-                                                .filter(c => c.name.toLowerCase().includes(clientSearch.toLowerCase()) || c.phone.includes(clientSearch))
+                                            {matchingClients
                                                 .slice(0, 6)
                                                 .map(c => (
                                                     <button
                                                         key={c.id}
                                                         type="button"
-                                                        onMouseDown={() => { setForm({ ...form, clientId: c.id }); setClientSearch(""); setShowClientDropdown(false); }}
+                                                        onMouseDown={() => { setSelectedClient(c); setForm({ ...form, clientId: c.id }); setClientSearch(""); setShowClientDropdown(false); }}
                                                         className="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-white/5 transition-colors text-left"
                                                     >
                                                         <div className="w-8 h-8 rounded-lg bg-accent/10 dark:bg-accent/20 flex items-center justify-center text-[10px] font-black text-accent flex-shrink-0">
@@ -251,8 +266,8 @@ export default function BookingFormModal({
                                                     </button>
                                                 ))
                                             }
-                                            {clientsList.filter(c => c.name.toLowerCase().includes(clientSearch.toLowerCase()) || c.phone.includes(clientSearch)).length === 0 && (
-                                                <p className="text-slate-500 dark:text-slate-400 text-sm px-4 py-3">Sin resultados — <a href="/dashboard/users" className="text-accent hover:underline font-medium">crear nuevo cliente</a></p>
+                                            {matchingClients.length === 0 && (
+                                                <p className="text-slate-500 dark:text-slate-400 text-sm px-4 py-3">{isSearching ? "Buscando..." : <>Sin resultados — <a href="/dashboard/users" className="text-accent hover:underline font-medium">crear nuevo cliente</a></>}</p>
                                             )}
                                         </div>
                                     )}
@@ -291,7 +306,7 @@ export default function BookingFormModal({
                                     required
                                     type="datetime-local"
                                     value={form.startTime}
-                                    min={minDateTime}
+                                    min={scheduleChanged ? minDateTime : undefined}
                                     step="900"
                                     onChange={e => setForm({ ...form, startTime: e.target.value })}
                                     className="w-full bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-slate-900 dark:text-white focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition-all font-mono"

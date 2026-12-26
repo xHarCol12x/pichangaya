@@ -1,8 +1,9 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, UseGuards, Request } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Param, Delete, UseGuards, Request, Query } from '@nestjs/common';
 import { BookingsService } from './bookings.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { UpdateBookingDto } from './dto/update-booking.dto';
+import { GetBookingsQueryDto } from './dto/get-bookings-query.dto';
 
 @Controller('bookings')
 @UseGuards(JwtAuthGuard)
@@ -10,8 +11,8 @@ export class BookingsController {
     constructor(private readonly bookingsService: BookingsService) { }
 
     @Get()
-    findAll(@Request() req) {
-        return this.bookingsService.findAllForTenant(req.user.tenantId);
+    findAll(@Request() req, @Query() query: GetBookingsQueryDto) {
+        return this.bookingsService.findAllForTenant(req.user.tenantId, query);
     }
 
     @Get('my')

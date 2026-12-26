@@ -10,8 +10,18 @@ export class EmailService {
     this.resend = new Resend(process.env.RESEND_API_KEY || 're_dummykey1234567890');
   }
 
+  private escapeHtml(value: string): string {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   async sendWelcomeEmail(name: string, email: string): Promise<void> {
-    await this.resend.emails.send({
+    const safeName = this.escapeHtml(name || 'Usuario');
+    const { error } = await this.resend.emails.send({
       from: this.fromEmail,
       to: email,
       subject: '¡Bienvenido a PichangaLibre! 🎉',
@@ -39,7 +49,7 @@ export class EmailService {
           <tr>
             <td style="padding:40px;">
               <h1 style="color:#f8fafc;font-size:28px;font-weight:800;margin:0 0 16px;">
-                ¡Bienvenido, ${name}! 🎉
+                ¡Bienvenido, ${safeName}! 🎉
               </h1>
               <p style="color:#94a3b8;font-size:16px;line-height:1.6;margin:0 0 24px;">
                 Tu cuenta en PichangaLibre fue creada exitosamente. Estás a un paso de transformar la gestión de tu complejo deportivo.
@@ -96,10 +106,14 @@ export class EmailService {
 </body>
 </html>`,
     });
+
+    if (error) {
+      throw new Error(`Resend API error: ${error.message}`);
+    }
   }
 
   async sendPasswordResetEmail(email: string, resetLink: string): Promise<void> {
-    await this.resend.emails.send({
+    const { error } = await this.resend.emails.send({
       from: this.fromEmail,
       to: email,
       subject: 'Restablecer tu contraseña - PichangaLibre',
@@ -171,5 +185,9 @@ export class EmailService {
 </body>
 </html>`,
     });
+
+    if (error) {
+      throw new Error(`Resend API error: ${error.message}`);
+    }
   }
 }

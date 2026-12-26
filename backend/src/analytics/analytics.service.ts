@@ -31,7 +31,7 @@ export class AnalyticsService {
         const occupancyRate = 0.74;
 
         return {
-            revenue: totalRevenue._sum.amount || 0,
+            revenue: Number(totalRevenue._sum.amount ?? 0),
             bookings: totalBookings,
             users: totalClients, // renamed to clients in UI context usually
             occupancy: occupancyRate,
@@ -62,10 +62,18 @@ export class AnalyticsService {
         }));
 
         try {
+            const aiServiceUrl = (process.env.AI_SERVICE_URL || 'http://ai-service:8000').replace(/\/$/, '');
             const response = await firstValueFrom(
-                this.httpService.post('http://ai-service:8000/predict', {
-                    historical_data: historicalData,
-                }),
+                this.httpService.post(
+                    `${aiServiceUrl}/predict`,
+                    {
+                        historical_data: historicalData,
+                    },
+                    {
+                        headers: { 'x-ai-token': process.env.AI_SERVICE_TOKEN || '' },
+                        timeout: 5000,
+                    },
+                ),
             );
             return response.data;
         } catch (error) {

@@ -1,26 +1,29 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Edit2, Trash2, MapPin, Loader2, AlertCircle, Lock, X, Navigation, TrendingUp } from "lucide-react";
 import { useVenue } from "@/context/VenueContext";
 
-import { venues, fields as fieldsApi, users } from "@/lib/api";
+import { venues, fields as fieldsApi } from "@/lib/api";
+import { queryKeys, useCurrentUser, useFieldsQuery } from "@/hooks/useQueries";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import FieldMiniMap from "@/components/fields/FieldMiniMap";
 import CustomSelect from "@/components/ui/CustomSelect";
 import UpgradeModal from "@/components/ui/UpgradeModal";
 
 export default function FieldsPage() {
-    const [fields, setFields] = useState<any[]>([]);
-    
+    const queryClient = useQueryClient();
+    const { data: currentUser } = useCurrentUser();
+
     // Global Venue Context
     const { selectedVenueId, selectedVenue: myVenue, venues: myVenues, isLoadingVenues, refreshVenues } = useVenue();
 
+    const { data: fields = [], isLoading } = useFieldsQuery(selectedVenueId, Boolean(selectedVenueId));
 
-    const [plan, setPlan] = useState<string>("basic");
-    const [featureOverrides, setFeatureOverrides] = useState<any>({});
-    const [planPermissions, setPlanPermissions] = useState<any>({});
-    const [isLoading, setIsLoading] = useState(true);
+    const plan = String(currentUser?.plan || "basic").toLowerCase();
+    const featureOverrides: any = currentUser?.featureOverrides || {};
+    const planPermissions: any = currentUser?.planPermissions || {};
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     // Modal states
@@ -36,62 +39,22 @@ export default function FieldsPage() {
     const [venueForm, setVenueForm] = useState({ name: "", address: "" });
     const [fieldForm, setFieldForm] = useState({ name: "", type: "Fútbol 5", surface: "Sintético", pricePerHour: 0 });
 
-    useEffect(() => {
-        if (selectedVenueId) {
-            loadFields();
-        } else if (!isLoadingVenues && myVenues.length === 0) {
-            setIsLoading(false);
-        }
-    }, [selectedVenueId, isLoadingVenues, myVenues]);
-
-    const loadFields = async () => {
-        setIsLoading(true);
-        try {
-            const fieldsRes = await fieldsApi.getAll(selectedVenueId!);
-            setFields(fieldsRes.data);
-        } catch (error) {
-            console.error("Error loading fields", error);
-        } finally {
-            setIsLoading(false);
-        }
+    // Field changes also affect the venue counters shown elsewhere
+    const invalidateFields = async () => {
+        await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["fields"] }),
+            queryClient.invalidateQueries({ queryKey: queryKeys.venues }),
+        ]);
     };
-
-    useEffect(() => {
-        loadBasicInfo();
-    }, []);
-
-    const loadBasicInfo = async () => {
-        try {
-            const userStr = localStorage.getItem('fieldiq_user');
-            if (userStr) {
-                const user = JSON.parse(userStr);
-                const uRes = await users.getMe().catch(() => ({ data: {} }));
-                
-                const userPlan = uRes.data?.plan || user.plan || 'basic';
-                setPlan(String(userPlan).toLowerCase());
-                setFeatureOverrides(uRes.data?.featureOverrides || user.featureOverrides || {});
-                setPlanPermissions(uRes.data?.planPermissions || user.planPermissions || {});
-            }
-        } catch (error) {
-            console.error("Error loading basic info", error);
-        }
-    };
-
 
     const handleCreateVenue = async (e: React.FormEvent) => {
         e.preventDefault();
         setIsSubmitting(true);
         try {
-            const userStr = localStorage.getItem('fieldiq_user');
-            if (userStr) {
-                const user = JSON.parse(userStr);
-                await venues.create(venueForm);
-                await refreshVenues();
-                setIsVenueModalOpen(false);
-                setVenueForm({ name: "", address: "" });
-
-
-            }
+            await venues.create(venueForm);
+            await refreshVenues();
+            setIsVenueModalOpen(false);
+            setVenueForm({ name: "", address: "" });
         } catch (error) {
             console.error("Error creating venue", error);
         } finally {
@@ -107,12 +70,11 @@ export default function FieldsPage() {
             const data = { ...fieldForm, pricePerHour: Number(fieldForm.pricePerHour) };
             if (fieldToEdit) {
                 await fieldsApi.update(fieldToEdit.id, data);
-                setFields(prev => prev.map(f => f.id === fieldToEdit.id ? { ...f, ...data } : f));
             } else {
                 if (!selectedVenueId) throw new Error("No hay sede seleccionada");
-                const res = await fieldsApi.create({ ...data, venueId: selectedVenueId });
-                setFields(prev => [...prev, res.data]);
+                await fieldsApi.create({ ...data, venueId: selectedVenueId });
             }
+            await invalidateFields();
 
             setIsFieldModalOpen(false);
             setFieldToEdit(null);
@@ -131,8 +93,8 @@ export default function FieldsPage() {
         if (!fieldToDelete) return;
         try {
             await fieldsApi.delete(fieldToDelete.id);
-            setFields(prev => prev.filter(f => f.id !== fieldToDelete.id));
             setFieldToDelete(null);
+            await invalidateFields();
         } catch (error) {
             console.error("Error deleting field", error);
         }
@@ -159,9 +121,7 @@ export default function FieldsPage() {
     }
 
 
-    const userStr = typeof window !== 'undefined' ? localStorage.getItem('fieldiq_user') : null;
-    const user = userStr ? JSON.parse(userStr) : null;
-    const planDetails = user?.planDetails;
+    const planDetails = currentUser?.planDetails;
 
     const maxVenues = planDetails?.limitVenues ?? ((plan === "free_trial" || plan === "basic") ? 1 : (plan === "pro" ? 2 : 10));
 

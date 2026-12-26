@@ -1,14 +1,32 @@
-import { Body, Controller, Delete, Headers, Post, Req, UnauthorizedException, UseGuards, Sse, MessageEvent } from '@nestjs/common';
+import {
+    Body,
+    Controller,
+    Delete,
+    Headers,
+    Post,
+    Req,
+    UnauthorizedException,
+    UseGuards,
+    Sse,
+    MessageEvent,
+} from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import { NotificationsService } from './notifications.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { safeCompareTokens } from '../auth/token-compare.util';
+import {
+    InjectNotificationDto,
+    PushSubscribeDto,
+    PushUnsubscribeDto,
+} from './dto/notifications.dto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { Observable, fromEvent, map } from 'rxjs';
+import { Observable, fromEvent, interval, map, merge } from 'rxjs';
 
 @Controller('notifications')
 export class NotificationsController {
     constructor(
         private notificationsService: NotificationsService,
-        private eventEmitter: EventEmitter2
+        private eventEmitter: EventEmitter2,
     ) { }
 
     /** Register a browser push subscription */
@@ -16,7 +34,7 @@ export class NotificationsController {
     @UseGuards(JwtAuthGuard)
     subscribe(
         @Req() req: any,
-        @Body() body: { endpoint: string; keys: { p256dh: string; auth: string } },
+        @Body() body: PushSubscribeDto,
     ) {
         return this.notificationsService.subscribe(req.user.userId, body);
     }
@@ -24,7 +42,7 @@ export class NotificationsController {
     /** Remove a push subscription (user opt-out) */
     @Delete('subscribe')
     @UseGuards(JwtAuthGuard)
-    unsubscribe(@Req() req: any, @Body() body: { endpoint: string }) {
+    unsubscribe(@Req() req: any, @Body() body: PushUnsubscribeDto) {
         return this.notificationsService.unsubscribe(req.user.userId, body.endpoint);
     }
 
@@ -39,26 +57,29 @@ export class NotificationsController {
     @Sse('stream')
     @UseGuards(JwtAuthGuard)
     stream(@Req() req: any): Observable<MessageEvent> {
-        return fromEvent(this.eventEmitter, `notification.${req.user.userId}`).pipe(
-            map((data) => ({ data } as MessageEvent)),
+        const notifications$ = fromEvent(
+            this.eventEmitter,
+            `notification.${req.user.userId}`,
+        ).pipe(map((data) => ({ data } as MessageEvent)));
+
+        const heartbeat$ = interval(25000).pipe(
+            map(() => ({ type: 'heartbeat', data: { ts: Date.now() } } as MessageEvent)),
         );
+
+        return merge(notifications$, heartbeat$);
     }
 
     /** Webhook for n8n to inject a notification to a specific user */
+    @SkipThrottle()
     @Post('inject')
     injectWebhook(
         @Headers('x-internal-token') token: string,
-        @Body() body: { userId: string, title: string, content: string, url?: string },
+        @Body() body: InjectNotificationDto,
     ) {
-        const expectedToken = process.env.INTERNAL_API_TOKEN;
-        if (!expectedToken || token !== expectedToken) {
+        if (!safeCompareTokens(token, process.env.INTERNAL_API_TOKEN)) {
             throw new UnauthorizedException('Invalid internal token');
         }
 
-        return this.notificationsService.sendToUser(body.userId, {
-            title: body.title,
-            body: body.content,
-            url: body.url
-        });
+        return this.notificationsService.injectNotification(body);
     }
 }

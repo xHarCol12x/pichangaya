@@ -1,101 +1,45 @@
 "use client";
 
 import React, { useState } from "react";
-import { Plus, Edit2, Trash2, MapPin, Loader2, Navigation, Map as MapIcon, X, AlertCircle } from "lucide-react";
-import { useVenue } from "@/context/VenueContext";
-import { venues as venuesApi, users, bookings as bookingsApi, clients as clientsApi, fields as fieldsApi } from "@/lib/api";
+import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { Plus, Edit2, MapPin, Loader2, Navigation, Map as MapIcon, X, AlertCircle } from "lucide-react";
+import { useVenue, type Venue } from "@/context/VenueContext";
+import { venues as venuesApi } from "@/lib/api";
+import { queryKeys, useCurrentUser } from "@/hooks/useQueries";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import UpgradeModal from "@/components/ui/UpgradeModal";
 
-
 export default function VenuesPage() {
-    const { venues, refreshVenues, isLoadingVenues } = useVenue();
+    const router = useRouter();
+    const queryClient = useQueryClient();
+    const { venues, setSelectedVenueId, isLoadingVenues } = useVenue();
+    const { data: currentUser } = useCurrentUser();
+
     const [isModalOpen, setIsModalOpen] = useState(false);
-    const [venueToEdit, setVenueToEdit] = useState<any>(null);
-    const [venueToDelete, setVenueToDelete] = useState<any>(null);
+    const [venueToEdit, setVenueToEdit] = useState<Venue | null>(null);
+    const [venueToDelete, setVenueToDelete] = useState<Venue | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [formError, setFormError] = useState<string | null>(null);
-    
-    // Plan and Stats states
-    const [plan, setPlan] = useState<string>("basic");
+
     const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
     const [upgradeMessage, setUpgradeMessage] = useState("");
-    const [venueStats, setVenueStats] = useState<Record<string, any>>({});
-    const [loadingStats, setLoadingStats] = useState(false);
 
-    React.useEffect(() => {
-        loadPlan();
-    }, []);
-
-    React.useEffect(() => {
-        if (venues.length > 0) {
-            loadAllStats();
-        }
-    }, [venues]);
-
-    const loadPlan = async () => {
-        try {
-            const uRes = await users.getMe();
-            setPlan(String(uRes.data?.plan || "basic").toLowerCase());
-        } catch (e) {
-            console.error(e);
-        }
-    };
-
-    const loadAllStats = async () => {
-        setLoadingStats(true);
-        try {
-            // In a real scenario, this should be one endpoint "venues/stats"
-            // For now, we'll fetch them individually or use what the backend provides
-            const stats: Record<string, any> = {};
-            
-            // We'll try to get counts for each venue
-            await Promise.all(venues.map(async (v) => {
-                try {
-                    const [fRes, cRes, bRes] = await Promise.all([
-                        fieldsApi.getAll(v.id),
-                        clientsApi.getAll(v.id),
-                        bookingsApi.getAll().catch(() => ({ data: [] })) // Bookings need filtering
-                    ]);
-                    
-                    const venueFields = fRes.data || [];
-                    const fieldIds = venueFields.map((f: any) => f.id);
-                    const venueBookings = (bRes.data || []).filter((b: any) => fieldIds.includes(b.fieldId));
-
-                    stats[v.id] = {
-                        fields: venueFields.length,
-                        clients: (cRes.data || []).length,
-                        bookings: venueBookings.length
-                    };
-                } catch (err) {
-                    console.error(`Error loading stats for venue ${v.id}`, err);
-                }
-            }));
-            setVenueStats(stats);
-        } catch (e) {
-            console.error(e);
-        } finally {
-            setLoadingStats(false);
-        }
-    };
-
+    const plan = String(currentUser?.plan || "basic").toLowerCase();
 
     const [form, setForm] = useState({
         name: "",
         address: "",
-        description: ""
+        description: "",
     });
 
-    const openModal = (venue?: any) => {
+    const openModal = (venue?: Venue) => {
         if (!venue) {
-            // Check limits dynamically from local storage or context if possible
-            // For now, we'll try to get it from a potential planDetails object
-            const userStr = typeof window !== 'undefined' ? localStorage.getItem("fieldiq_user") : null;
-            const user = userStr ? JSON.parse(userStr) : null;
-            const planDetails = user?.planDetails;
-            
-            const maxVenues = planDetails?.limitVenues || ((plan === "free_trial" || plan === "basic") ? 1 : (plan === "pro" ? 2 : 10));
-            
+            const maxVenues =
+                currentUser?.planPermissions?.limitVenues ??
+                currentUser?.planDetails?.limitVenues ??
+                (plan === "free_trial" || plan === "basic" ? 1 : plan === "pro" ? 2 : 10);
+
             if (venues.length >= maxVenues) {
                 setUpgradeMessage(`tu plan actual (${plan.toUpperCase()}) solo permite un máximo de ${maxVenues} sede(s).`);
                 setIsUpgradeModalOpen(true);
@@ -108,7 +52,7 @@ export default function VenuesPage() {
             setForm({
                 name: venue.name,
                 address: venue.address,
-                description: venue.description || ""
+                description: venue.description || "",
             });
         } else {
             setVenueToEdit(null);
@@ -118,21 +62,17 @@ export default function VenuesPage() {
         setFormError(null);
     };
 
-
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
         setIsSubmitting(true);
         setFormError(null);
         try {
-            const userStr = localStorage.getItem("fieldiq_user");
-            const user = userStr ? JSON.parse(userStr) : null;
-            
             if (venueToEdit) {
                 await venuesApi.update(venueToEdit.id, form);
             } else {
                 await venuesApi.create(form);
             }
-            await refreshVenues();
+            await queryClient.invalidateQueries({ queryKey: queryKeys.venues });
             setIsModalOpen(false);
         } catch (error: any) {
             setFormError(error.response?.data?.message || "Error al guardar la sede.");
@@ -145,9 +85,8 @@ export default function VenuesPage() {
         if (!venueToDelete) return;
         setIsSubmitting(true);
         try {
-            // Assuming delete method exists or using axios
-            // await venuesApi.delete(venueToDelete.id);
-            await refreshVenues();
+            await venuesApi.delete(venueToDelete.id);
+            await queryClient.invalidateQueries({ queryKey: queryKeys.venues });
             setVenueToDelete(null);
         } catch (error) {
             console.error(error);
@@ -194,10 +133,10 @@ export default function VenuesPage() {
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {venues.map(v => (
+                    {venues.map((v) => (
                         <div key={v.id} className="bg-white dark:bg-slate-950/50 backdrop-blur-xl rounded-2xl p-6 border border-slate-200 dark:border-white/5 shadow-sm hover:border-accent/40 transition-all group relative overflow-hidden">
                             <div className="absolute -top-10 -right-10 w-32 h-32 bg-accent/5 rounded-full blur-[50px] group-hover:bg-accent/10 transition-colors pointer-events-none" />
-                            
+
                             <div className="flex justify-between items-start mb-4 relative z-10">
                                 <div className="w-12 h-12 bg-accent/10 rounded-xl flex items-center justify-center border border-accent/20">
                                     <MapPin className="w-6 h-6 text-accent" />
@@ -208,7 +147,6 @@ export default function VenuesPage() {
                                         <span className="text-[10px] font-black uppercase tracking-widest">Abierto</span>
                                     </div>
                                 </div>
-
                             </div>
 
                             <div className="relative z-10">
@@ -217,47 +155,45 @@ export default function VenuesPage() {
                                     <Navigation className="w-3.5 h-3.5" />
                                     {v.address}
                                 </p>
-                                
-                                 <div className="pt-4 border-t border-slate-200 dark:border-white/5 grid grid-cols-3 gap-2 mb-4">
+
+                                <div className="pt-4 border-t border-slate-200 dark:border-white/5 grid grid-cols-3 gap-2 mb-4">
                                     <div className="text-center">
                                         <p className="text-[9px] uppercase font-black text-slate-400 tracking-wider">Canchas</p>
                                         <p className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
-                                            {venueStats[v.id]?.fields ?? '...'}
+                                            {v.stats?.fields ?? 0}
                                         </p>
                                     </div>
                                     <div className="text-center border-x border-slate-200 dark:border-white/5">
                                         <p className="text-[9px] uppercase font-black text-slate-400 tracking-wider">Reservas</p>
                                         <p className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
-                                            {venueStats[v.id]?.bookings ?? '...'}
+                                            {v.stats?.bookings ?? 0}
                                         </p>
                                     </div>
                                     <div className="text-center">
                                         <p className="text-[9px] uppercase font-black text-slate-400 tracking-wider">Clientes</p>
                                         <p className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
-                                            {venueStats[v.id]?.clients ?? '...'}
+                                            {v.stats?.clients ?? 0}
                                         </p>
                                     </div>
                                 </div>
 
                                 <div className="flex gap-2">
-                                    <button 
+                                    <button
                                         onClick={() => {
-                                            localStorage.setItem("fieldiq_selected_venue_id", v.id);
-                                            window.location.href = "/dashboard/calendar";
+                                            setSelectedVenueId(v.id);
+                                            router.push("/dashboard/calendar");
                                         }}
                                         className="flex-1 bg-slate-900 dark:bg-white text-white dark:text-slate-950 py-2 rounded-xl text-xs font-bold hover:opacity-90 transition-all flex items-center justify-center gap-2"
                                     >
                                         <MapIcon className="w-3 h-3" /> Ver Sede
                                     </button>
-                                    <button 
+                                    <button
                                         onClick={() => openModal(v)}
                                         className="p-2 bg-slate-100 dark:bg-white/5 rounded-xl hover:bg-slate-200 dark:hover:bg-white/10 text-slate-500 transition-colors"
                                     >
                                         <Edit2 className="w-3.5 h-3.5" />
                                     </button>
                                 </div>
-
-
                             </div>
                         </div>
                     ))}
@@ -271,7 +207,7 @@ export default function VenuesPage() {
                         <button onClick={() => setIsModalOpen(false)} className="absolute top-6 right-6 text-slate-400 hover:text-white transition-colors">
                             <X className="w-6 h-6" />
                         </button>
-                        
+
                         <h2 className="text-2xl font-bold text-slate-900 dark:text-white mb-6">
                             {venueToEdit ? "Editar Sede" : "Registrar Nueva Sede"}
                         </h2>
@@ -283,7 +219,7 @@ export default function VenuesPage() {
                                     required
                                     type="text"
                                     value={form.name}
-                                    onChange={e => setForm({ ...form, name: e.target.value })}
+                                    onChange={(e) => setForm({ ...form, name: e.target.value })}
                                     className="w-full bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-900 dark:text-white focus:ring-2 focus:ring-accent outline-none"
                                     placeholder="Ej. Sede Norte"
                                 />
@@ -294,12 +230,12 @@ export default function VenuesPage() {
                                     required
                                     type="text"
                                     value={form.address}
-                                    onChange={e => setForm({ ...form, address: e.target.value })}
+                                    onChange={(e) => setForm({ ...form, address: e.target.value })}
                                     className="w-full bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-900 dark:text-white focus:ring-2 focus:ring-accent outline-none"
                                     placeholder="Av. Principal 123"
                                 />
                             </div>
-                            
+
                             {formError && (
                                 <div className="flex items-center gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-500 text-sm">
                                     <AlertCircle className="w-4 h-4" />
@@ -337,8 +273,6 @@ export default function VenuesPage() {
                 planName={plan}
                 description={upgradeMessage}
             />
-
-
         </div>
     );
 }

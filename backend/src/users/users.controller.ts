@@ -3,6 +3,7 @@ import { UsersService } from './users.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { AllowInactiveSubscription } from '../auth/allow-inactive-subscription.decorator';
 import { Role } from '@prisma/client';
 
 import { UpdateSettingsDto } from './dto/update-settings.dto';
@@ -18,7 +19,8 @@ export class UsersController {
         return this.usersService.findAll();
     }
 
-    // GET /users/me — perfil del usuario autenticado (para el TopBar)
+    // GET /users/me — authenticated user profile
+    @AllowInactiveSubscription()
     @Get('me')
     getMe(@Request() req: any) {
         return this.usersService.findMe(req.user.userId);

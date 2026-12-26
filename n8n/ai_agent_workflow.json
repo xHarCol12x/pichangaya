@@ -1,136 +1,234 @@
 {
-    "name": "Agente IA de Reservas El Golazo",
-    "nodes": [
-        {
-            "parameters": {
-                "httpMethod": "POST",
-                "path": "whatsapp-webhook",
-                "responseMode": "lastNode",
-                "options": {}
-            },
-            "type": "n8n-nodes-base.webhook",
-            "typeVersion": 1,
-            "position": [
-                250,
-                300
-            ],
-            "id": "webhook-node",
-            "name": "Webhook (WhatsApp)"
-        },
-        {
-            "parameters": {
-                "promptType": "define",
-                "text": "={{ $json.body.message }}",
-                "options": {
-                    "systemMessage": "Eres el asistente estrella de reservas de canchas de 'El Golazo'. Eres súper amable, usas emojis de fútbol ⚽🥅 y hablas de forma natural. Tu objetivo es ayudar al usuario a ver disponibilidades y reservar canchas.\n\nInstrucciones vitales:\n1. Si el usuario pregunta por disponibilidad, usa la herramienta HTTP Request para consultar.\n2. Si el usuario confirma que quiere reservar, usa la herramienta HTTP para enviarle el link de pago.\nNunca inventes horarios, confía solo en lo que devuelven las herramientas."
-                }
-            },
-            "type": "@n8n/n8n-nodes-langchain.agent",
-            "typeVersion": 1,
-            "position": [
-                500,
-                300
-            ],
-            "id": "ai-agent",
-            "name": "Agente de Reservas"
-        },
-        {
-            "parameters": {
-                "model": "llama-3.3-70b-versatile",
-                "options": {
-                    "temperature": 0.4
-                }
-            },
-            "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
-            "typeVersion": 1,
-            "position": [
-                500,
-                500
-            ],
-            "id": "groq-llm",
-            "name": "Cerebro Llama 3 (Groq)"
-        },
-        {
-            "parameters": {
-                "contextWindowLength": 10
-            },
-            "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
-            "typeVersion": 1,
-            "position": [
-                650,
-                500
-            ],
-            "id": "memory",
-            "name": "Memoria de Corto Plazo"
-        },
-        {
-            "parameters": {
-                "method": "GET",
-                "url": "http://host.docker.internal:3001/ai-tools/availability",
-                "sendQuery": true,
-                "queryParameters": {
-                    "parameters": [
-                        {
-                            "name": "date",
-                            "value": "={{ $fromAI('date', 'La fecha consultada por el usuario en formato YYYY-MM-DD') }}"
-                        }
-                    ]
-                }
-            },
-            "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
-            "typeVersion": 1,
-            "position": [
-                800,
-                500
-            ],
-            "id": "tool-disponibilidad",
-            "name": "Herramienta: Ver Disponibilidad"
+  "name": "Agente IA de Reservas El Golazo",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-webhook",
+        "responseMode": "lastNode",
+        "options": {
+          "rawBody": true
         }
-    ],
-    "connections": {
-        "Webhook (WhatsApp)": {
-            "main": [
-                [
-                    {
-                        "node": "Agente de Reservas",
-                        "type": "main",
-                        "index": 0
-                    }
-                ]
-            ]
-        },
-        "Cerebro Llama 3 (Groq)": {
-            "ai_languageModel": [
-                [
-                    {
-                        "node": "Agente de Reservas",
-                        "type": "ai_languageModel",
-                        "index": 0
-                    }
-                ]
-            ]
-        },
-        "Memoria de Corto Plazo": {
-            "ai_memory": [
-                [
-                    {
-                        "node": "Agente de Reservas",
-                        "type": "ai_memory",
-                        "index": 0
-                    }
-                ]
-            ]
-        },
-        "Herramienta: Ver Disponibilidad": {
-            "ai_tool": [
-                [
-                    {
-                        "node": "Agente de Reservas",
-                        "type": "ai_tool",
-                        "index": 0
-                    }
-                ]
-            ]
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        250,
+        300
+      ],
+      "id": "webhook-node",
+      "name": "Webhook (WhatsApp)"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.body.data.message.conversation || $json.body.data.message.extendedTextMessage?.text || \"\" }}",
+        "options": {
+          "systemMessage": "Eres el asistente estrella de reservas de canchas de 'El Golazo'. Eres súper amable, usas emojis de fútbol ⚽🥅 y hablas de forma natural. Tu objetivo es ayudar al usuario a ver disponibilidades y reservar canchas.\n\nEl nombre del usuario de WhatsApp es: {{ $json.body.data.pushName }}\nEl número (remoteJid) del usuario es: {{ $json.body.data.key.remoteJid }}\n\nInstrucciones vitales:\n1. Pregúntale siempre qué día, a qué hora y qué tipo de cancha busca, paso a paso. No le pidas todos los datos de golpe.\n2. Si el usuario pregunta por disponibilidad, usa la herramienta \"Ver Disponibilidad\" para consultar. OBLIGATORIO pedirle el ID de tu Sede (venueId) si no lo tienes, pero por ahora asume que el venueId de tu sede de prueba es \"el_golazo_venue_id\" (o pregúntale al admin).\n3. Cuando el cliente confirme la reserva, pídele su nombre. Luego usa la herramienta \"Crear Reserva\" pasándole todos los datos requeridos (venueId, clientName, clientPhone, fieldId, startTime, endTime).\n4. El clientPhone lo puedes sacar de la variable remoteJid (solo quítale el @s.whatsapp.net).\n5. Nunca inventes horarios, confía solo en lo que devuelven las herramientas.\n6. Si la herramienta de reserva devuelve éxito, envíale el link de pago que te proporciona."
         }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1,
+      "position": [
+        500,
+        300
+      ],
+      "id": "ai-agent",
+      "name": "Agente de Reservas"
+    },
+    {
+      "parameters": {
+        "model": "qwen/qwen3.8-27b",
+        "options": {
+          "temperature": 0.4
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        500,
+        500
+      ],
+      "id": "groq-llm",
+      "name": "Cerebro Llama 3 (Groq)"
+    },
+    {
+      "parameters": {
+        "contextWindowLength": 10,
+        "sessionId": "={{ $node[\"Webhook (WhatsApp)\"].json.body.data.key.remoteJid }}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1,
+      "position": [
+        650,
+        500
+      ],
+      "id": "memory",
+      "name": "Memoria de Corto Plazo"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:3001/ai-tools/availability",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "date",
+              "value": "={{ $fromAI('date', 'La fecha consultada por el usuario en formato YYYY-MM-DD') }}"
+            },
+            {
+              "name": "venueId",
+              "value": "={{ $fromAI(\"venueId\", \"El ID de la sede a consultar\") }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-ai-token",
+              "value": "={{ $env.AI_SERVICE_TOKEN }}"
+            },
+            {
+              "name": "x-tenant-id",
+              "value": "={{ $env.AI_DEFAULT_TENANT_ID }}"
+            }
+          ]
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1,
+      "position": [
+        800,
+        500
+      ],
+      "id": "tool-disponibilidad",
+      "name": "Herramienta: Ver Disponibilidad"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:3001/ai-tools/book",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-ai-token",
+              "value": "={{ $env.AI_SERVICE_TOKEN }}"
+            },
+            {
+              "name": "x-tenant-id",
+              "value": "={{ $env.AI_DEFAULT_TENANT_ID }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { venueId: $fromAI('venueId'), clientName: $fromAI('clientName'), clientPhone: $fromAI('clientPhone'), fieldId: $fromAI('fieldId'), startTime: $fromAI('startTime', 'ISO format date string'), endTime: $fromAI('endTime', 'ISO format date string') } }}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1,
+      "position": [
+        800,
+        650
+      ],
+      "id": "tool-reserva",
+      "name": "Herramienta: Crear Reserva"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8080/message/sendText/CanchaBot",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.EVOLUTION_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { number: $node['Webhook (WhatsApp)'].json.body.data.key.remoteJid, options: { delay: 1200, presence: 'composing' }, textMessage: { text: $json.output } } }}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        900,
+        300
+      ],
+      "id": "send-wsp",
+      "name": "Responder por WhatsApp"
     }
+  ],
+  "connections": {
+    "Webhook (WhatsApp)": {
+      "main": [
+        [
+          {
+            "node": "Agente de Reservas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cerebro Llama 3 (Groq)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente de Reservas",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memoria de Corto Plazo": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agente de Reservas",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Herramienta: Ver Disponibilidad": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente de Reservas",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Herramienta: Crear Reserva": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente de Reservas",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente de Reservas": {
+      "main": [
+        [
+          {
+            "node": "Responder por WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

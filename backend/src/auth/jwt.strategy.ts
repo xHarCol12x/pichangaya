@@ -1,60 +1,132 @@
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PassportStrategy } from '@nestjs/passport';
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { RedisService } from '../redis/redis.service';
+
+interface CachedAuthUser {
+    id: string;
+    email: string;
+    role: string;
+    isActive: boolean;
+    memberships: Array<{
+        tenantId: string;
+        role: string;
+        tenant: {
+            id: string;
+            isActive: boolean;
+            plan: string;
+            subscriptionEndsAt: string | Date | null;
+        };
+    }>;
+}
+
+const AUTH_USER_CACHE_TTL_SECONDS = 30;
+
+export const extractJwtFromRequest = ExtractJwt.fromExtractors([
+    (req) => {
+        const cookieToken = req?.cookies?.access_token;
+        return typeof cookieToken === 'string' && cookieToken.length > 0 ? cookieToken : null;
+    },
+    ExtractJwt.fromAuthHeaderAsBearerToken(),
+    (req) => {
+        const reqPath = (req?.path || req?.originalUrl?.split('?')[0] || '').toString();
+        if (req?.method === 'GET' && reqPath === '/notifications/stream') {
+            const token = req?.query?.token;
+            return typeof token === 'string' && token.length > 0 ? token : null;
+        }
+        return null;
+    },
+]);
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-    constructor(private prisma: PrismaService) {
+    constructor(
+        private prisma: PrismaService,
+        @Optional() private redis?: RedisService,
+    ) {
+        const secret = process.env.JWT_SECRET;
+        if (!secret) {
+            throw new Error('JWT_SECRET environment variable is required');
+        }
+
         super({
-            jwtFromRequest: ExtractJwt.fromExtractors([
-                ExtractJwt.fromAuthHeaderAsBearerToken(),
-                (req) => {
-                    // Extract token from query param (useful for SSE / EventSource)
-                    return req?.query?.token;
-                }
-            ]),
+            jwtFromRequest: extractJwtFromRequest,
             ignoreExpiration: false,
-            secretOrKey: process.env.JWT_SECRET || 'super-secret-key',
+            secretOrKey: secret,
         });
     }
 
     async validate(payload: any) {
-        const user = await this.prisma.user.findUnique({
-            where: { id: payload.sub },
-            select: { 
-                id: true, 
-                email: true, 
-                role: true, 
-                isActive: true, 
-                subscriptionEndsAt: true,
-                memberships: {
-                    select: { tenantId: true, role: true },
-                    take: 1
-                }
-            }
-        });
+        const cacheKey = `auth:user:${payload.sub}`;
+        let user: CachedAuthUser | null =
+            (await this.redis?.getJson<CachedAuthUser>(cacheKey)) ?? null;
 
         if (!user) {
-            throw new UnauthorizedException('Cuenta no encontrada.');
+            user = await this.prisma.user.findUnique({
+                where: { id: payload.sub },
+                select: {
+                    id: true,
+                    email: true,
+                    role: true,
+                    isActive: true,
+                    memberships: {
+                        select: {
+                            tenantId: true,
+                            role: true,
+                            tenant: {
+                                select: {
+                                    id: true,
+                                    isActive: true,
+                                    plan: true,
+                                    subscriptionEndsAt: true,
+                                },
+                            },
+                        },
+                    },
+                },
+            });
+
+            if (user) {
+                await this.redis?.setJson(cacheKey, user, AUTH_USER_CACHE_TTL_SECONDS);
+            }
         }
 
-        const now = new Date();
-        const isExpired = user.subscriptionEndsAt && new Date(user.subscriptionEndsAt) <= now;
-
-        if (!user.isActive || (user.role === 'ADMIN' && isExpired)) {
-            throw new UnauthorizedException('Tu cuenta está inactiva o tu suscripción ha expirado. Por favor renueva tu plan.');
+        if (!user || !user.isActive) {
+            throw new UnauthorizedException('Cuenta no encontrada o desactivada.');
         }
 
-        // Use tenantId from payload if provided (for multi-tenant support) 
-        // or default to the first membership
-        const tenantId = payload.tenantId || user.memberships[0]?.tenantId;
+        let membership = user.memberships[0] ?? null;
+        if (payload.tenantId) {
+            const matched = user.memberships.find((m) => m.tenantId === payload.tenantId);
+            if (!matched) {
+                throw new UnauthorizedException('No tienes acceso a la empresa especificada.');
+            }
+            membership = matched;
+        }
 
-        return { 
-            userId: user.id, 
-            email: user.email, 
+        if (user.role !== 'SUPER_ADMIN' && !membership) {
+            throw new UnauthorizedException('El usuario no tiene una empresa asignada.');
+        }
+
+        const tenant = membership?.tenant ?? null;
+        const subscriptionActive =
+            user.role === 'SUPER_ADMIN'
+                ? true
+                : Boolean(
+                      tenant &&
+                          tenant.isActive &&
+                          (!tenant.subscriptionEndsAt ||
+                              new Date(tenant.subscriptionEndsAt).getTime() > Date.now()),
+                  );
+
+        return {
+            userId: user.id,
+            email: user.email,
             role: user.role,
-            tenantId: tenantId
+            tenantId: membership?.tenantId ?? null,
+            tenantRole: membership?.role ?? null,
+            subscriptionActive,
         };
     }
 }

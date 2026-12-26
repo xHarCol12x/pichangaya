@@ -1,131 +1,220 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import {
+    Injectable,
+    BadRequestException,
+    ForbiddenException,
+    NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { BookingsService } from '../bookings/bookings.service';
+import { CreateAiBookingDto } from './dto/create-ai-booking.dto';
+import { InstantRange, limaDayRange, toLimaIso } from '../common/lima-time.util';
 
 @Injectable()
 export class AiToolsService {
-    constructor(private prisma: PrismaService) { }
+    constructor(
+        private prisma: PrismaService,
+        private bookingsService: BookingsService,
+    ) { }
 
-    async getAvailability(date: string, venueId: string) {
-        if (!date || !venueId) throw new BadRequestException("date and venueId are required");
+    private assertTenantActive(
+        tenant: { isActive: boolean; subscriptionEndsAt: Date | null } | null | undefined,
+    ) {
+        if (
+            !tenant ||
+            !tenant.isActive ||
+            (tenant.subscriptionEndsAt && new Date(tenant.subscriptionEndsAt) <= new Date())
+        ) {
+            throw new ForbiddenException('La suscripción de esta empresa está inactiva o ha expirado.');
+        }
+    }
 
-        const startOfDay = new Date(`${date}T00:00:00.000Z`);
-        const endOfDay = new Date(`${date}T23:59:59.999Z`);
+    async getAvailability(date: string, venueId: string, tenantId: string) {
+        if (!date || !venueId) {
+            throw new BadRequestException('date and venueId are required');
+        }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            throw new BadRequestException('Invalid date format. Expected YYYY-MM-DD.');
+        }
 
-        const fields = await this.prisma.field.findMany({ where: { venueId, deletedAt: null } });
+        let day: InstantRange;
+        try {
+            day = limaDayRange(date);
+        } catch {
+            throw new BadRequestException('Invalid date value.');
+        }
+
+        const venue = await this.prisma.venue.findFirst({
+            where: { id: venueId, tenantId, deletedAt: null },
+            include: {
+                tenant: {
+                    select: { id: true, isActive: true, subscriptionEndsAt: true },
+                },
+            },
+        });
+        if (!venue) {
+            throw new NotFoundException('Venue not found');
+        }
+        this.assertTenantActive(venue.tenant);
+
+        const fields = await this.prisma.field.findMany({
+            where: { venueId, deletedAt: null },
+        });
         const bookings = await this.prisma.booking.findMany({
             where: {
-                field: { venueId },
-                startTime: { gte: startOfDay, lt: endOfDay },
-                status: { not: 'CANCELLED' }
-            }
+                field: { venueId, deletedAt: null },
+                deletedAt: null,
+                startTime: { lt: day.end },
+                endTime: { gt: day.start },
+                status: { not: 'CANCELLED' },
+            },
         });
 
-        const summary = fields.map(f => {
-            const fieldBookings = bookings.filter(b => b.fieldId === f.id);
+        const summary = fields.map((f) => {
+            const fieldBookings = bookings.filter((b) => b.fieldId === f.id);
             return {
                 id: f.id,
                 name: f.name,
                 type: f.type,
-                pricePerHour: f.pricePerHour,
-                ocupado_en_estos_horarios: fieldBookings.map(b => ({
-                    desde: b.startTime.toISOString(),
-                    hasta: b.endTime.toISOString()
-                }))
+                pricePerHour: Number(f.pricePerHour),
+                ocupado_en_estos_horarios: fieldBookings.map((b) => ({
+                    desde: toLimaIso(b.startTime),
+                    hasta: toLimaIso(b.endTime),
+                })),
             };
         });
 
         return {
             fecha: date,
-            instruccion_para_ia: "Revisa las horas ocupadas. Si la hora pedida por el cliente NO está ocupada, significa que está libre y puedes ofrecerla. Devuelve el id de la cancha al reservar.",
-            canchas: summary
+            instruccion_para_ia:
+                'Revisa las horas ocupadas. Si la hora pedida por el cliente NO está ocupada, significa que está libre y puedes ofrecerla. Devuelve el id de la cancha al reservar.',
+            canchas: summary,
         };
     }
 
-    async getPrice(fieldId: string, hours: number) {
-        const field = await this.prisma.field.findFirst({ where: { id: fieldId, deletedAt: null } });
-        if (!field) throw new BadRequestException("Field not found");
+    async getPrice(fieldId: string, hours: number, tenantId: string) {
+        if (!fieldId) {
+            throw new BadRequestException('fieldId is required');
+        }
+        if (!Number.isFinite(hours) || hours <= 0) {
+            throw new BadRequestException('hours must be greater than 0');
+        }
+
+        const field = await this.prisma.field.findFirst({
+            where: {
+                id: fieldId,
+                deletedAt: null,
+                venue: { tenantId, deletedAt: null },
+            },
+            include: {
+                venue: {
+                    include: {
+                        tenant: {
+                            select: { id: true, isActive: true, subscriptionEndsAt: true },
+                        },
+                    },
+                },
+            },
+        });
+        if (!field) {
+            throw new NotFoundException('Field not found');
+        }
+        this.assertTenantActive(field.venue.tenant);
+
         return {
             fieldId,
-            precio_total: field.pricePerHour * hours,
-            moneda: "PEN"
+            precio_total: Number((Number(field.pricePerHour) * hours).toFixed(2)),
+            moneda: 'PEN',
         };
     }
 
-    async createBooking(data: { venueId: string, customerName: string, customerPhone: string, fieldId: string, startTime: string, endTime: string }) {
-        const { venueId, customerName, customerPhone, fieldId, startTime, endTime } = data;
+    async createBooking(data: CreateAiBookingDto, tenantId: string) {
+        const { venueId, clientName, clientPhone, fieldId, startTime, endTime } = data;
         const sTime = new Date(startTime);
         const eTime = new Date(endTime);
 
-        // Find Venue Owner (userId)
-        const venue = await this.prisma.venue.findFirst({ where: { id: venueId, deletedAt: null } });
-        if (!venue) throw new BadRequestException("Venue not found");
+        if (Number.isNaN(sTime.getTime()) || Number.isNaN(eTime.getTime()) || eTime <= sTime) {
+            throw new BadRequestException('La hora de fin debe ser posterior a la hora de inicio.');
+        }
 
-        // Find a user from the tenant to assign the booking to (usually the owner)
+        const venue = await this.prisma.venue.findFirst({
+            where: { id: venueId, tenantId, deletedAt: null },
+            include: {
+                tenant: {
+                    select: { id: true, isActive: true, subscriptionEndsAt: true },
+                },
+            },
+        });
+        if (!venue) {
+            throw new NotFoundException('Venue not found');
+        }
+        this.assertTenantActive(venue.tenant);
+
         const tenantMember = await this.prisma.tenantMembership.findFirst({
             where: { tenantId: venue.tenantId, role: { in: ['OWNER', 'ADMIN'] } },
-            select: { userId: true }
+            select: { userId: true },
         });
 
-        if (!tenantMember) throw new BadRequestException("No se encontró un administrador para este negocio.");
+        if (!tenantMember) {
+            throw new BadRequestException('No se encontró un administrador para este negocio.');
+        }
 
         const field = await this.prisma.field.findFirst({
-            where: { id: fieldId, venueId },
+            where: { id: fieldId, venueId, deletedAt: null },
         });
-        if (!field) throw new BadRequestException("Field not found");
+        if (!field) {
+            throw new NotFoundException('Field not found');
+        }
+
+        let client = await this.prisma.client.findFirst({
+            where: { phone: clientPhone, venueId, deletedAt: null },
+        });
+
+        if (!client) {
+            try {
+                client = await this.prisma.client.create({
+                    data: {
+                        name: clientName,
+                        phone: clientPhone,
+                        venueId,
+                    },
+                });
+            } catch (error: any) {
+                if (error?.code === 'P2002') {
+                    client = await this.prisma.client.findFirst({
+                        where: { phone: clientPhone, venueId, deletedAt: null },
+                    });
+                    if (!client) {
+                        throw error;
+                    }
+                } else {
+                    throw error;
+                }
+            }
+        }
+
+        const booking = await this.bookingsService.create(tenantMember.userId, tenantId, {
+            startTime: sTime.toISOString(),
+            endTime: eTime.toISOString(),
+            status: 'PENDING',
+            fieldId,
+            clientId: client.id,
+        });
 
         const hours = (eTime.getTime() - sTime.getTime()) / 3600000;
-        const price = field.pricePerHour * hours;
+        const price =
+            booking.totalPrice !== undefined && booking.totalPrice !== null
+                ? Number(booking.totalPrice)
+                : Number((Number(field.pricePerHour) * hours).toFixed(2));
+        const frontendBaseUrl = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
 
-        return await this.prisma.$transaction(async (tx) => {
-            // Find or create Client within transaction
-            let client = await tx.client.findFirst({ 
-                where: { phone: customerPhone, venueId, deletedAt: null } 
-            });
-            
-            if (!client) {
-                client = await tx.client.create({
-                    data: {
-                        name: customerName,
-                        phone: customerPhone,
-                        venueId: venueId
-                    }
-                });
-            }
-
-            // Check for collisions again within transaction for safety
-            const collision = await tx.booking.findFirst({
-                where: {
-                    fieldId,
-                    startTime: { lt: eTime },
-                    endTime: { gt: sTime },
-                    status: { in: ['CONFIRMED', 'PENDING'] },
-                    deletedAt: null
-                }
-            });
-
-            if (collision) {
-                throw new BadRequestException("La cancha ya no está disponible en ese horario.");
-            }
-
-            const booking = await tx.booking.create({
-                data: {
-                    startTime: sTime,
-                    endTime: eTime,
-                    totalPrice: price,
-                    status: 'PENDING',
-                    fieldId: field.id,
-                    userId: tenantMember.userId,
-                    clientId: client.id
-                }
-            });
-
-
-            return {
-                success: true,
-                bookingId: booking.id,
-                mensaje_para_ia: "Reserva creada con éxito. Informa al cliente que el total es " + price + " y pásale el link de pago.",
-                link_pago: `https://pichangalibre.xyz/pagar/${booking.id}`
-            };
-        });
+        return {
+            success: true,
+            bookingId: booking.id,
+            mensaje_para_ia:
+                'Reserva creada con éxito. Informa al cliente que el total es ' +
+                price +
+                ' y pásale el link de pago.',
+            link_pago: `${frontendBaseUrl}/pagar/${booking.id}`,
+        };
     }
 }

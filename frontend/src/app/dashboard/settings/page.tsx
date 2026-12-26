@@ -2,12 +2,11 @@
 
 import React, { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
-import { users } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { users, notifications as notificationsApi } from "@/lib/api";
+import { queryKeys, useCurrentUser, type CurrentUser } from "@/hooks/useQueries";
 import { User, Bell, Lock, Palette, Loader2, Save } from "lucide-react";
-import { useRouter } from "next/navigation";
-import axios from "axios";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "";
 
 function urlBase64ToUint8Array(base64String: string) {
@@ -18,12 +17,11 @@ function urlBase64ToUint8Array(base64String: string) {
 }
 
 export default function SettingsPage() {
-    const { theme, setTheme, resolvedTheme } = useTheme();
-    const router = useRouter();
+    const { setTheme, resolvedTheme } = useTheme();
+    const queryClient = useQueryClient();
+    const { data: currentUser, isLoading } = useCurrentUser();
     const [activeTab, setActiveTab] = useState("profile");
 
-    // User Data
-    const [isLoading, setIsLoading] = useState(true);
     const [isSaving, setIsSaving] = useState(false);
     const [profile, setProfile] = useState({ name: "", email: "", plan: "", role: "" });
     const [notifications, setNotifications] = useState(true);
@@ -39,25 +37,17 @@ export default function SettingsPage() {
     const [passMsg, setPassMsg] = useState({ type: "", text: "" });
 
     useEffect(() => {
-        const fetchSettings = async () => {
-            try {
-                const res = await users.getMe();
-                setProfile({
-                    name: res.data.name || "",
-                    email: res.data.email || "",
-                    plan: res.data.plan || "Gratuito",
-                    role: res.data.role || "USER"
-                });
-                setNotifications(res.data.emailNotifications ?? true);
-            } catch (e) {
-                console.error(e);
-            } finally {
-                setIsLoading(false);
-            }
-        };
-        fetchSettings();
+        if (!currentUser) return;
+        setProfile({
+            name: currentUser.name || "",
+            email: currentUser.email || "",
+            plan: currentUser.plan || "Gratuito",
+            role: currentUser.role || "USER",
+        });
+        setNotifications(currentUser.emailNotifications ?? true);
+    }, [currentUser]);
 
-        // Check browser push permission
+    useEffect(() => {
         if (typeof window !== "undefined" && "Notification" in window) {
             setPushPermission(Notification.permission);
             if (Notification.permission === "granted") setPushEnabled(true);
@@ -70,7 +60,9 @@ export default function SettingsPage() {
         setIsSaving(true);
         try {
             await users.updateSettings({ name: profile.name });
-            // update local storage name too
+            queryClient.setQueryData<CurrentUser | undefined>(queryKeys.me, (prev) =>
+                prev ? { ...prev, name: profile.name } : prev,
+            );
             const stored = localStorage.getItem("fieldiq_user");
             if (stored) {
                 const parsed = JSON.parse(stored);
@@ -89,6 +81,9 @@ export default function SettingsPage() {
         setTheme(newVal);
         try {
             await users.updateSettings({ themePreference: newVal });
+            queryClient.setQueryData<CurrentUser | undefined>(queryKeys.me, (prev) =>
+                prev ? { ...prev, themePreference: newVal } : prev,
+            );
             const stored = localStorage.getItem("fieldiq_user");
             if (stored) {
                 const parsed = JSON.parse(stored);
@@ -104,9 +99,12 @@ export default function SettingsPage() {
         setNotifications(newVal);
         try {
             await users.updateSettings({ emailNotifications: newVal });
+            queryClient.setQueryData<CurrentUser | undefined>(queryKeys.me, (prev) =>
+                prev ? { ...prev, emailNotifications: newVal } : prev,
+            );
         } catch (e) {
             console.error(e);
-            setNotifications(!newVal); // revert on error
+            setNotifications(!newVal);
         }
     };
 
@@ -116,25 +114,25 @@ export default function SettingsPage() {
         setPushMsg("");
         try {
             if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-                setPushMsg("Tu navegador no soporta notificaciones push."); return;
+                setPushMsg("Tu navegador no soporta notificaciones push.");
+                return;
             }
             const reg = await navigator.serviceWorker.register("/sw.js");
             const permission = await Notification.requestPermission();
             setPushPermission(permission);
             if (permission !== "granted") {
-                setPushMsg("Permiso denegado. Habilítalo en la configuración del navegador."); return;
+                setPushMsg("Permiso denegado. Habilítalo en la configuración del navegador.");
+                return;
             }
             const sub = await reg.pushManager.subscribe({
                 userVisibleOnly: true,
                 applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
             });
             const subJson = sub.toJSON();
-            const token = localStorage.getItem("fieldiq_token");
-            await axios.post(
-                `${API_URL}/notifications/subscribe`,
-                { endpoint: subJson.endpoint, keys: { p256dh: subJson.keys?.p256dh, auth: subJson.keys?.auth } },
-                { headers: { Authorization: `Bearer ${token}` } },
-            );
+            await notificationsApi.subscribe({
+                endpoint: subJson.endpoint,
+                keys: { p256dh: subJson.keys?.p256dh, auth: subJson.keys?.auth },
+            });
             setPushEnabled(true);
             setPushMsg("✅ ¡Notificaciones push activadas correctamente!");
         } catch (err) {
@@ -152,10 +150,7 @@ export default function SettingsPage() {
                 if (reg) {
                     const sub = await reg.pushManager.getSubscription();
                     if (sub) {
-                        const token = localStorage.getItem("fieldiq_token");
-                        await axios.delete(`${API_URL}/notifications/subscribe`,
-                            { data: { endpoint: sub.endpoint }, headers: { Authorization: `Bearer ${token}` } }
-                        );
+                        await notificationsApi.unsubscribe(sub.endpoint);
                         await sub.unsubscribe();
                     }
                 }
@@ -180,7 +175,7 @@ export default function SettingsPage() {
         try {
             await users.changePassword({
                 currentPassword: passwords.current,
-                newPassword: passwords.newPass
+                newPassword: passwords.newPass,
             });
             setPassMsg({ type: "success", text: "Contraseña actualizada correctamente" });
             setPasswords({ current: "", newPass: "", confirm: "" });
@@ -216,17 +211,18 @@ export default function SettingsPage() {
             <div className="flex flex-col md:flex-row gap-8">
                 {/* Menú Lateral de Tabs */}
                 <div className="w-full md:w-64 shrink-0 space-y-1">
-                    {tabs.map(tab => {
+                    {tabs.map((tab) => {
                         const Icon = tab.icon;
                         const isActive = activeTab === tab.id;
                         return (
                             <button
                                 key={tab.id}
                                 onClick={() => setActiveTab(tab.id)}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium transition-all ${isActive
-                                    ? "bg-accent text-accent-foreground shadow-md"
-                                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5"
-                                    }`}
+                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium transition-all ${
+                                    isActive
+                                        ? "bg-accent text-accent-foreground shadow-md"
+                                        : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5"
+                                }`}
                             >
                                 <Icon className="w-5 h-5" />
                                 {tab.label}
@@ -248,7 +244,7 @@ export default function SettingsPage() {
                                     <input
                                         type="text"
                                         value={profile.name}
-                                        onChange={e => setProfile({ ...profile, name: e.target.value })}
+                                        onChange={(e) => setProfile({ ...profile, name: e.target.value })}
                                         className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-900 dark:text-white focus:ring-2 focus:ring-accent/50 outline-none transition-all"
                                     />
                                 </div>
@@ -295,10 +291,11 @@ export default function SettingsPage() {
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <button
                                     onClick={() => handleThemeChange("light")}
-                                    className={`relative flex flex-col items-center gap-4 p-4 rounded-2xl border-2 transition-all ${resolvedTheme === "light"
-                                        ? "border-accent bg-accent/5"
-                                        : "border-slate-200 dark:border-white/10 hover:border-accent/50"
-                                        }`}
+                                    className={`relative flex flex-col items-center gap-4 p-4 rounded-2xl border-2 transition-all ${
+                                        resolvedTheme === "light"
+                                            ? "border-accent bg-accent/5"
+                                            : "border-slate-200 dark:border-white/10 hover:border-accent/50"
+                                    }`}
                                 >
                                     <div className="w-full h-32 bg-slate-100 rounded-xl border border-slate-200 shadow-sm flex flex-col p-2 gap-2">
                                         <div className="w-full h-6 bg-white rounded-md shadow-sm border border-slate-100 flex items-center px-2">
@@ -315,10 +312,11 @@ export default function SettingsPage() {
 
                                 <button
                                     onClick={() => handleThemeChange("dark")}
-                                    className={`relative flex flex-col items-center gap-4 p-4 rounded-2xl border-2 transition-all ${resolvedTheme === "dark"
-                                        ? "border-accent bg-accent/5"
-                                        : "border-slate-200 dark:border-white/10 hover:border-accent/50"
-                                        }`}
+                                    className={`relative flex flex-col items-center gap-4 p-4 rounded-2xl border-2 transition-all ${
+                                        resolvedTheme === "dark"
+                                            ? "border-accent bg-accent/5"
+                                            : "border-slate-200 dark:border-white/10 hover:border-accent/50"
+                                    }`}
                                 >
                                     <div className="w-full h-32 bg-slate-900 rounded-xl border border-slate-800 shadow-sm flex flex-col p-2 gap-2">
                                         <div className="w-full h-6 bg-slate-950 rounded-md shadow-sm border border-slate-800 flex items-center px-2">
@@ -341,7 +339,6 @@ export default function SettingsPage() {
                         <div className="bg-white dark:bg-slate-900/50 backdrop-blur-xl border border-slate-200 dark:border-white/10 rounded-3xl p-6 sm:p-8 shadow-sm space-y-4">
                             <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-6">Preferencias de Alertas</h2>
 
-                            {/* Email toggle */}
                             <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-white/5 rounded-2xl border border-slate-200 dark:border-white/5">
                                 <div>
                                     <h3 className="font-medium text-slate-900 dark:text-white">Correos de Plataforma</h3>
@@ -349,13 +346,12 @@ export default function SettingsPage() {
                                 </div>
                                 <button
                                     onClick={handleToggleNotifications}
-                                    className={`relative w-12 h-6 rounded-full transition-colors ${notifications ? 'bg-accent' : 'bg-slate-300 dark:bg-slate-600'}`}
+                                    className={`relative w-12 h-6 rounded-full transition-colors ${notifications ? "bg-accent" : "bg-slate-300 dark:bg-slate-600"}`}
                                 >
-                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${notifications ? 'translate-x-7' : 'translate-x-1'}`} />
+                                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${notifications ? "translate-x-7" : "translate-x-1"}`} />
                                 </button>
                             </div>
 
-                            {/* Web Push toggle */}
                             {VAPID_PUBLIC_KEY && (
                                 <div className="p-4 bg-slate-50 dark:bg-white/5 rounded-2xl border border-slate-200 dark:border-white/5">
                                     <div className="flex items-center justify-between">
@@ -372,11 +368,11 @@ export default function SettingsPage() {
                                             <button
                                                 onClick={pushEnabled ? handleDisablePush : handleEnablePush}
                                                 disabled={pushLoading || pushPermission === "denied"}
-                                                className={`relative w-12 h-6 rounded-full transition-colors disabled:opacity-40 ${pushEnabled ? 'bg-accent' : 'bg-slate-300 dark:bg-slate-600'
-                                                    }`}
+                                                className={`relative w-12 h-6 rounded-full transition-colors disabled:opacity-40 ${
+                                                    pushEnabled ? "bg-accent" : "bg-slate-300 dark:bg-slate-600"
+                                                }`}
                                             >
-                                                <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${pushEnabled ? 'translate-x-7' : 'translate-x-1'
-                                                    }`} />
+                                                <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${pushEnabled ? "translate-x-7" : "translate-x-1"}`} />
                                             </button>
                                         )}
                                     </div>
@@ -386,7 +382,7 @@ export default function SettingsPage() {
                                         </p>
                                     )}
                                     {pushMsg && (
-                                        <p className={`text-xs mt-2 ${pushMsg.startsWith('✅') ? 'text-emerald-400' : 'text-slate-400'}`}>{pushMsg}</p>
+                                        <p className={`text-xs mt-2 ${pushMsg.startsWith("✅") ? "text-emerald-400" : "text-slate-400"}`}>{pushMsg}</p>
                                     )}
                                 </div>
                             )}
@@ -400,8 +396,7 @@ export default function SettingsPage() {
 
                             <form onSubmit={handleChangePassword} className="space-y-6">
                                 {passMsg.text && (
-                                    <div className={`p-4 rounded-xl text-sm font-medium ${passMsg.type === 'error' ? 'bg-red-500/10 text-red-500' : 'bg-emerald-500/10 text-emerald-500'
-                                        }`}>
+                                    <div className={`p-4 rounded-xl text-sm font-medium ${passMsg.type === "error" ? "bg-red-500/10 text-red-500" : "bg-emerald-500/10 text-emerald-500"}`}>
                                         {passMsg.text}
                                     </div>
                                 )}
@@ -412,7 +407,7 @@ export default function SettingsPage() {
                                         type="password"
                                         required
                                         value={passwords.current}
-                                        onChange={e => setPasswords({ ...passwords, current: e.target.value })}
+                                        onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
                                         className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-900 dark:text-white focus:ring-2 focus:ring-accent/50 outline-none transition-all"
                                     />
                                 </div>
@@ -423,7 +418,7 @@ export default function SettingsPage() {
                                         type="password"
                                         required
                                         value={passwords.newPass}
-                                        onChange={e => setPasswords({ ...passwords, newPass: e.target.value })}
+                                        onChange={(e) => setPasswords({ ...passwords, newPass: e.target.value })}
                                         className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-900 dark:text-white focus:ring-2 focus:ring-accent/50 outline-none transition-all"
                                     />
                                 </div>
@@ -434,7 +429,7 @@ export default function SettingsPage() {
                                         type="password"
                                         required
                                         value={passwords.confirm}
-                                        onChange={e => setPasswords({ ...passwords, confirm: e.target.value })}
+                                        onChange={(e) => setPasswords({ ...passwords, confirm: e.target.value })}
                                         className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-900 dark:text-white focus:ring-2 focus:ring-accent/50 outline-none transition-all"
                                     />
                                 </div>

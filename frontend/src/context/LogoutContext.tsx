@@ -3,10 +3,7 @@
 import React, { createContext, useContext, useState, ReactNode } from "react";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import { useTransition } from "@/components/ui/TransitionOverlay";
-import api from "@/lib/api";
-import axios from "axios";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+import api, { clearClientSession, notifications as notificationsApi } from "@/lib/api";
 
 interface LogoutContextType {
     showLogoutConfirm: () => void;
@@ -23,39 +20,31 @@ export function LogoutProvider({ children }: { children: ReactNode }) {
     const handleLogout = async () => {
         setIsLoggingOut(true);
         try {
-            // 1. Limpieza de suscripciones Push del Service Worker
             if (typeof window !== "undefined" && "serviceWorker" in navigator) {
                 const reg = await navigator.serviceWorker.getRegistration("/sw.js");
                 if (reg) {
                     const sub = await reg.pushManager.getSubscription();
                     if (sub) {
-                        const token = localStorage.getItem("fieldiq_token");
-                        await axios.delete(`${API_URL}/notifications/subscribe`, {
-                            data: { endpoint: sub.endpoint },
-                            headers: { Authorization: `Bearer ${token}` },
-                        }).catch(() => { });
+                        await notificationsApi.unsubscribe(sub.endpoint).catch(() => { });
                         await sub.unsubscribe();
                     }
                 }
             }
-        } catch (_) { }
+        } catch {
+            // Ignore push cleanup failures
+        }
 
         try {
-            // 2. Notificar al backend del logout
             await api.post("/auth/logout").catch(() => { });
         } finally {
-            // 3. Limpiar storage local y sessionStorage
-            localStorage.removeItem("fieldiq_token");
-            localStorage.removeItem("fieldiq_user");
-            localStorage.removeItem("fieldiq_selected_venue_id");
-            sessionStorage.clear();
-            
-            // 4. Redirección suave al login
-            setTimeout(() => {
-                navigateWithTransition("/login");
-                setIsLoggingOut(false);
-                setShowModal(false);
-            }, 300);
+            clearClientSession();
+            if (typeof window !== "undefined") {
+                sessionStorage.clear();
+            }
+
+            setShowModal(false);
+            setIsLoggingOut(false);
+            navigateWithTransition("/login");
         }
     };
 

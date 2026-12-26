@@ -1,8 +1,10 @@
-import { Injectable, UnauthorizedException, ConflictException, BadRequestException, NotFoundException, Inject } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ConflictException, BadRequestException, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { UsersService } from '../users/users.service';
 import { PrismaService } from '../prisma.service';
 import { EmailService } from '../email/email.service';
+import { AuditService } from '../audit/audit.service';
+import { RedisService } from '../redis/redis.service';
 import * as bcrypt from 'bcryptjs';
 import { randomUUID, createHash } from 'crypto';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -15,7 +17,9 @@ export class AuthService {
         private jwtService: JwtService,
         private prisma: PrismaService,
         private emailService: EmailService,
+        private auditService: AuditService,
         @InjectQueue('email-queue') private emailQueue: Queue,
+        @Optional() private redis?: RedisService,
     ) { }
 
 
@@ -80,28 +84,38 @@ export class AuthService {
             // Fetch user with memberships to get tenant info
             const userWithMemberships = await this.prisma.user.findUnique({
                 where: { id: user.id },
-                include: { memberships: { include: { tenant: true } } }
+                include: { memberships: { include: { tenant: true } } },
             });
 
-            const isActuallyActive = this.usersService.calculateEffectiveStatus(user);
             const memberships = userWithMemberships?.memberships || [];
-            
-            // For now, we use the first tenant as the default context
-            const defaultTenant = memberships[0]?.tenant;
+            // Use the first tenant as the default context
+            const defaultMembership = memberships[0];
+            const defaultTenant = defaultMembership?.tenant ?? null;
+
+            const useTenantSource = user.role !== 'SUPER_ADMIN' && Boolean(defaultTenant);
+            const effectivePlan = useTenantSource ? defaultTenant!.plan : user.plan;
+            const effectiveSubscriptionEndsAt = useTenantSource
+                ? defaultTenant!.subscriptionEndsAt
+                : user.subscriptionEndsAt;
+            const isActuallyActive = useTenantSource
+                ? this.usersService.calculateEffectiveStatus(defaultTenant!)
+                : this.usersService.calculateEffectiveStatus(user);
 
             const payload = {
                 email: user.email,
                 sub: user.id,
                 role: user.role,
-                plan: user.plan,
+                plan: effectivePlan,
                 isActive: isActuallyActive,
-                subscriptionEndsAt: user.subscriptionEndsAt ? new Date(user.subscriptionEndsAt).toISOString() : null,
-                tenantId: defaultTenant?.id || null,
-                tenantRole: memberships[0]?.role || null
+                subscriptionEndsAt: effectiveSubscriptionEndsAt
+                    ? new Date(effectiveSubscriptionEndsAt).toISOString()
+                    : null,
+                tenantId: defaultTenant?.id ?? null,
+                tenantRole: defaultMembership?.role ?? null,
             };
 
             console.log(`[STABILITY-LOG] Payload constructed, fetching plan permissions...`);
-            const planObjPermissions = await this.usersService.resolvePlanPermissions(user.plan);
+            const planObjPermissions = await this.usersService.resolvePlanPermissions(effectivePlan);
 
             // Ensure featureOverrides is an object
             let featureOverrides = user.featureOverrides || {};
@@ -124,11 +138,12 @@ export class AuthService {
                     email: user.email,
                     name: user.name,
                     role: user.role,
-                    plan: user.plan,
+                    plan: effectivePlan,
                     isActive: isActuallyActive,
-                    subscriptionEndsAt: user.subscriptionEndsAt,
+                    subscriptionEndsAt: effectiveSubscriptionEndsAt,
+                    tenantId: defaultTenant?.id ?? null,
                     featureOverrides: featureOverrides,
-                    planPermissions: planObjPermissions
+                    planPermissions: planObjPermissions,
                 },
             };
         } catch (err) {
@@ -144,14 +159,17 @@ export class AuthService {
             include: { user: true },
         });
 
-        if (!session || session.expiresAt < new Date()) {
-            if (session) await this.prisma.session.delete({ where: { id: session.id } });
+        if (!session || session.expiresAt < new Date() || !session.user.isActive) {
+            if (session) await this.prisma.session.deleteMany({ where: { id: session.id } });
             throw new UnauthorizedException('Sesión expirada o inválida');
         }
 
-        // Rotate token: delete old, create new
-        await this.prisma.session.delete({ where: { id: session.id } });
-        
+        // Rotate atomically: of two concurrent refreshes only one consumes the old token
+        const { count } = await this.prisma.session.deleteMany({ where: { id: session.id } });
+        if (count === 0) {
+            throw new UnauthorizedException('Sesión expirada o inválida');
+        }
+
         return this.login(session.user, userAgent, ip);
     }
 
@@ -162,11 +180,47 @@ export class AuthService {
         });
     }
 
-    async impersonate(userIdToImpersonate: string, userAgent?: string, ip?: string) {
-        const user = await this.usersService.findById(userIdToImpersonate);
+    async impersonate(targetId: string, userAgent?: string, ip?: string, actorUserId?: string) {
+        let user = await this.usersService.findById(targetId);
+        let resolvedTenantId: string | null = null;
+
         if (!user) {
-            throw new NotFoundException('Usuario no encontrado');
+            const membership = await this.prisma.tenantMembership.findFirst({
+                where: {
+                    tenantId: targetId,
+                    role: { in: ['OWNER', 'ADMIN'] },
+                },
+                include: { user: true },
+                orderBy: { createdAt: 'asc' },
+            });
+            if (membership?.user) {
+                user = membership.user;
+                resolvedTenantId = membership.tenantId;
+            }
         }
+
+        if (!user) {
+            throw new NotFoundException('Usuario o empresa no encontrados.');
+        }
+
+        if (user.role === 'SUPER_ADMIN') {
+            throw new ForbiddenException('No está permitido suplantar a un SUPER_ADMIN.');
+        }
+
+        await this.auditService.log(
+            'IMPERSONATE_USER',
+            user.id,
+            'User',
+            actorUserId,
+            {
+                targetId,
+                impersonatedUserId: user.id,
+                impersonatedEmail: user.email,
+                tenantId: resolvedTenantId,
+                ip,
+            },
+        );
+
         return this.login(user, userAgent, ip);
     }
 
@@ -179,15 +233,16 @@ export class AuthService {
         const hashedPassword = await bcrypt.hash(data.password, 10);
         let subscriptionEndsAt: Date | null = null;
         let plan = data.plan ? data.plan.toUpperCase() : 'FREE_TRIAL';
-        let isActive = true;
+        let tenantIsActive = true;
 
         if (plan === 'TRIAL' || plan === 'FREE_TRIAL' || plan === 'PRUEBA') {
             const date = new Date();
             date.setDate(date.getDate() + 7);
             subscriptionEndsAt = date;
             plan = 'FREE_TRIAL';
+            tenantIsActive = true;
         } else {
-            isActive = false;
+            tenantIsActive = false;
         }
 
         const user = await this.usersService.create({
@@ -197,7 +252,20 @@ export class AuthService {
             role: 'ADMIN',
             plan: plan as any,
             subscriptionEndsAt: subscriptionEndsAt,
-            isActive: isActive
+            isActive: true,
+            memberships: {
+                create: {
+                    role: 'ADMIN',
+                    tenant: {
+                        create: {
+                            name: `Empresa de ${data.name || data.email.split('@')[0]}`,
+                            plan: plan as any,
+                            isActive: tenantIsActive,
+                            subscriptionEndsAt: subscriptionEndsAt,
+                        },
+                    },
+                },
+            },
         });
 
         try {
@@ -251,14 +319,52 @@ export class AuthService {
 
         const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-        await this.prisma.user.update({
-            where: { id: record.userId },
-            data: { password: hashedPassword },
+        await this.prisma.$transaction(async (tx) => {
+            const { count } = await tx.passwordResetToken.updateMany({
+                where: { token, used: false },
+                data: { used: true },
+            });
+            if (count === 0) {
+                throw new BadRequestException('El link no es válido o ya ha expirado.');
+            }
+            await tx.user.update({
+                where: { id: record.userId },
+                data: { password: hashedPassword },
+            });
+            await tx.session.deleteMany({ where: { userId: record.userId } });
         });
 
-        await this.prisma.passwordResetToken.update({
-            where: { token },
-            data: { used: true },
+        await this.redis?.invalidateUserAuthCache(record.userId);
+    }
+
+    /** Changes the password and closes every session except the one making the request. */
+    async changePassword(
+        userId: string,
+        currentPassword: string,
+        newPassword: string,
+        currentRefreshToken?: string,
+    ): Promise<void> {
+        const user = await this.prisma.user.findUnique({
+            where: { id: userId },
+            select: { id: true, password: true },
         });
+        if (!user || !(await bcrypt.compare(currentPassword, user.password))) {
+            throw new BadRequestException('La contraseña actual no es correcta.');
+        }
+
+        const hashedPassword = await bcrypt.hash(newPassword, 10);
+        await this.prisma.$transaction(async (tx) => {
+            await tx.user.update({ where: { id: userId }, data: { password: hashedPassword } });
+            await tx.session.deleteMany({
+                where: {
+                    userId,
+                    ...(currentRefreshToken
+                        ? { tokenHash: { not: this.hashToken(currentRefreshToken) } }
+                        : {}),
+                },
+            });
+        });
+
+        await this.redis?.invalidateUserAuthCache(userId);
     }
 }

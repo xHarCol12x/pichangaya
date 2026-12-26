@@ -1,13 +1,16 @@
 "use client";
 
 import React, { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import TransitionLink from "@/components/ui/TransitionLink";
 import { useTransition } from "@/components/ui/TransitionOverlay";
 import { Activity, Lock, Mail, AlertCircle, Eye, EyeOff } from "lucide-react";
 import AuthCarousel from "@/components/ui/AuthCarousel";
-import api from "@/lib/api";
+import api, { clearClientSession } from "@/lib/api";
+import { queryKeys } from "@/hooks/useQueries";
 
 const LoginPage = () => {
+    const queryClient = useQueryClient();
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
@@ -23,12 +26,13 @@ const LoginPage = () => {
         try {
             const response = await api.post("/auth/login", { email, password });
 
-            if (response.data.access_token) {
-                localStorage.setItem("fieldiq_token", response.data.access_token);
+            if (response.data?.user) {
+                clearClientSession();
+                queryClient.setQueryData(queryKeys.me, response.data.user);
                 localStorage.setItem("fieldiq_user", JSON.stringify(response.data.user));
                 navigateWithTransition("/dashboard");
             } else {
-                setError(response.data.message || "Credenciales inválidas");
+                setError(response.data?.message || "Credenciales inválidas");
             }
         } catch (err: any) {
             setError(err.response?.data?.message || "Ocurrió un error al iniciar sesión");

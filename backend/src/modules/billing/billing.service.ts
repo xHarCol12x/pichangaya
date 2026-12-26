@@ -1,6 +1,7 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma.service';
 import { AuditService } from '../../audit/audit.service';
+import { RedisService } from '../../redis/redis.service';
 
 @Injectable()
 export class BillingService {
@@ -8,64 +9,110 @@ export class BillingService {
 
     constructor(
         private prisma: PrismaService,
-        private audit: AuditService
+        private audit: AuditService,
+        @Optional() private redis?: RedisService,
     ) { }
 
-    async activatePlanForTenant(tenantId: string, planCode: string, paymentData: { amount: number; transactionId: string; source: string; userId: string }) {
-        this.logger.log(`Activando plan ${planCode} para tenant ${tenantId}`);
+    async activatePlanForTenant(
+        tenantId: string,
+        planCode: string,
+        paymentData: { amount: number; transactionId: string; source: string; userId: string },
+        webhookData?: { webhookId: string; type?: string; payload?: any },
+        interval: 'mensual' | 'anual' = 'mensual',
+    ) {
+        this.logger.log(`Activando plan ${planCode} (${interval}) para tenant ${tenantId}`);
 
-        const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
-        if (!tenant) throw new NotFoundException('Tenant no encontrado');
+        const updatedTenant = await this.prisma.$transaction(async (tx) => {
+            const tenant = await tx.tenant.findUnique({ where: { id: tenantId } });
+            if (!tenant) {
+                throw new NotFoundException('Tenant no encontrado');
+            }
 
-        const now = new Date();
-        const nextMonth = new Date();
-        nextMonth.setMonth(nextMonth.getMonth() + 1);
+            // 1. Atomic webhook idempotency guard inside the same transaction
+            if (webhookData) {
+                await tx.processedWebhook.create({
+                    data: {
+                        webhookId: webhookData.webhookId,
+                        source: paymentData.source,
+                        type: webhookData.type,
+                        payload: webhookData.payload as any,
+                    },
+                });
+            }
 
-        return await this.prisma.$transaction(async (tx) => {
-            // 1. Update Tenant status and current plan
-            const updatedTenant = await tx.tenant.update({
+            // 2. Extend subscriptionEndsAt from max(now, tenant.subscriptionEndsAt)
+            const now = new Date();
+            const baseDate =
+                tenant.subscriptionEndsAt && new Date(tenant.subscriptionEndsAt) > now
+                    ? new Date(tenant.subscriptionEndsAt)
+                    : now;
+            const nextEndDate = new Date(baseDate);
+            if (interval === 'anual') {
+                nextEndDate.setFullYear(nextEndDate.getFullYear() + 1);
+            } else {
+                nextEndDate.setMonth(nextEndDate.getMonth() + 1);
+            }
+
+            // 3. Update Tenant status and current plan
+            const tenantResult = await tx.tenant.update({
                 where: { id: tenantId },
                 data: {
                     plan: planCode,
                     isActive: true,
-                    subscriptionEndsAt: nextMonth
-                }
+                    subscriptionEndsAt: nextEndDate,
+                },
             });
 
-            // 2. Record the payment linked to the user who paid and potentially the tenant
-            // Note: Currently Payment model is linked to User in schema.prisma
+            // 4. Record the payment linked to the user who paid
             await tx.payment.create({
                 data: {
                     amount: paymentData.amount,
                     status: 'SUCCESS',
                     transactionId: paymentData.transactionId,
                     userId: paymentData.userId,
-                    planCode: planCode
-                }
+                    planCode: planCode,
+                },
             });
 
-            // 3. Create a Subscription history record
+            // 5. Create a Subscription history record
             await tx.subscription.create({
                 data: {
                     userId: paymentData.userId,
                     planCode: planCode,
-                    startDate: new Date(),
-                    endDate: nextMonth,
-                    status: 'ACTIVE'
-                }
+                    startDate: now,
+                    endDate: nextEndDate,
+                    status: 'ACTIVE',
+                },
             });
 
-            // 4. Audit the activation
-            await this.audit.log(
-                'PLAN_ACTIVATED',
-                paymentData.userId,
-                'Tenant',
-                tenantId,
-                { planCode, transactionId: paymentData.transactionId, source: paymentData.source }
-            );
-
-            return updatedTenant;
+            return tenantResult;
         });
+
+        // 6. Invalidate auth cache for all members of this tenant
+        const members = await this.prisma.tenantMembership.findMany({
+            where: { tenantId },
+            select: { userId: true },
+        });
+        await this.redis?.invalidateUsersAuthCache([
+            paymentData.userId,
+            ...members.map((m) => m.userId),
+        ]);
+
+        // 7. Audit the activation: (action, entityId, entityType, userId, details)
+        await this.audit.log(
+            'PLAN_ACTIVATED',
+            tenantId,
+            'Tenant',
+            paymentData.userId,
+            {
+                planCode,
+                interval,
+                transactionId: paymentData.transactionId,
+                source: paymentData.source,
+            },
+        );
+
+        return updatedTenant;
     }
 
     async getBillingHistory(tenantId: string) {

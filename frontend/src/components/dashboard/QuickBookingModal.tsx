@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { X, Zap, Users, Loader2, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { bookings as bookingsApi } from "@/lib/api";
+import { useClientPicker } from "@/hooks/useClientPicker";
 import { Field, Client, BookingStatus } from "@/types";
 
 interface QuickBookingModalProps {
@@ -42,6 +43,8 @@ const QuickBookingModal = ({
 
     const [qbForm, setQbForm] = useState<QbForm>(getQbInitial());
     const [qbClientSearch, setQbClientSearch] = useState("");
+    const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+    const { clients } = useClientPicker(allClientsList, qbClientSearch, selectedClient);
     const [qbShowDrop, setQbShowDrop] = useState(false);
     const [qbSubmitting, setQbSubmitting] = useState(false);
 
@@ -50,7 +53,7 @@ const QuickBookingModal = ({
     const fieldsArray = Array.isArray(allFields) ? allFields : [];
     const qbField = fieldsArray.find(f => f.id === qbForm.fieldId);
     const qbPrice = qbField ? +(qbField.pricePerHour * qbForm.duration / 60).toFixed(2) : 0;
-    const qbClient = allClientsList.find(c => c.id === qbForm.clientId);
+    const qbClient = clients.find(c => c.id === qbForm.clientId);
 
     const handleQbSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
@@ -159,11 +162,11 @@ const QuickBookingModal = ({
                                     />
                                     {qbShowDrop && (
                                         <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-xl overflow-hidden z-20 shadow-xl dark:shadow-2xl max-h-44 overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-                                            {allClientsList.filter(c =>
-                                                c.name.toLowerCase().includes(qbClientSearch.toLowerCase()) || c.phone.includes(qbClientSearch)
+                                            {clients.filter(c =>
+                                                c.name.toLowerCase().includes(qbClientSearch.trim().toLowerCase()) || c.phone.includes(qbClientSearch.trim())
                                             ).slice(0, 5).map(c => (
                                                 <button key={c.id} type="button"
-                                                    onMouseDown={() => { setQbForm({ ...qbForm, clientId: c.id }); setQbClientSearch(''); setQbShowDrop(false); }}
+                                                    onMouseDown={() => { setSelectedClient(c); setQbForm({ ...qbForm, clientId: c.id }); setQbClientSearch(''); setQbShowDrop(false); }}
                                                     className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-white/5 transition-colors text-left">
                                                     <div className="w-7 h-7 rounded-lg bg-accent/10 dark:bg-accent/20 text-[10px] font-black text-accent flex items-center justify-center flex-shrink-0">
                                                         {c.name.split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase()}

@@ -1,10 +1,31 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { User, Prisma } from '@prisma/client';
+import { UpdateSettingsDto } from './dto/update-settings.dto';
+import { RedisService } from '../redis/redis.service';
 
 @Injectable()
 export class UsersService {
-    constructor(private prisma: PrismaService) { }
+    constructor(
+        private prisma: PrismaService,
+        @Optional() private redis?: RedisService,
+    ) { }
+
+    private parseFeatureOverrides(raw: unknown): Record<string, any> {
+        if (!raw) return {};
+        if (typeof raw === 'string') {
+            try {
+                const parsed = JSON.parse(raw);
+                return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+            } catch {
+                return {};
+            }
+        }
+        if (typeof raw === 'object' && !Array.isArray(raw)) {
+            return { ...(raw as Record<string, any>) };
+        }
+        return {};
+    }
 
     async findAll(): Promise<User[]> {
         return this.prisma.user.findMany({
@@ -33,40 +54,46 @@ export class UsersService {
                 featureOverrides: true,
                 plan: true,
                 themePreference: true,
+                emailNotifications: true,
                 memberships: {
                     include: {
-                        tenant: true
-                    }
-                }
-            }
+                        tenant: true,
+                    },
+                },
+            },
         });
         if (!user) return null;
 
-        const isActuallyActive = this.calculateEffectiveStatus(user);
-        const planPermissions = await this.resolvePlanPermissions(user.plan);
+        const primaryTenant = user.memberships[0]?.tenant ?? null;
+        const useTenantSource = user.role !== 'SUPER_ADMIN' && Boolean(primaryTenant);
 
-        // Parse featureOverrides if it's a string
-        let overrides = user.featureOverrides || {};
-        if (typeof overrides === 'string') {
-            try {
-                overrides = JSON.parse(overrides);
-            } catch (e) {
-                overrides = {};
-            }
-        }
+        const effectivePlan = useTenantSource ? primaryTenant!.plan : user.plan;
+        const effectiveSubscriptionEndsAt = useTenantSource
+            ? primaryTenant!.subscriptionEndsAt
+            : user.subscriptionEndsAt;
+        const isActuallyActive = useTenantSource
+            ? this.calculateEffectiveStatus(primaryTenant!)
+            : this.calculateEffectiveStatus(user);
+
+        const planPermissions = await this.resolvePlanPermissions(effectivePlan);
+        const overrides = this.parseFeatureOverrides(user.featureOverrides);
 
         return {
             ...user,
+            plan: effectivePlan,
             isActive: isActuallyActive,
+            subscriptionEndsAt: effectiveSubscriptionEndsAt,
+            tenantId: primaryTenant?.id ?? null,
             featureOverrides: overrides,
             planPermissions,
-            tenants: user.memberships.map(m => ({
+            tenants: user.memberships.map((m) => ({
                 id: m.tenantId,
                 name: m.tenant.name,
                 role: m.role,
                 isActive: m.tenant.isActive,
-                plan: m.tenant.plan
-            }))
+                plan: m.tenant.plan,
+                subscriptionEndsAt: m.tenant.subscriptionEndsAt,
+            })),
         };
     }
 
@@ -141,9 +168,12 @@ export class UsersService {
         isActive?: boolean;
         subscriptionEndsAt?: string | null;
         extendDays?: number;
+        featureOverrides?: Record<string, any>;
     }) {
         const tenant = await this.prisma.tenant.findUnique({ where: { id } });
-        if (!tenant) throw new Error('Tenant not found');
+        if (!tenant) {
+            throw new NotFoundException('Tenant no encontrado');
+        }
 
         const updateData: any = {};
 
@@ -165,7 +195,39 @@ export class UsersService {
             updateData.subscriptionEndsAt = extended;
         }
 
-        return this.prisma.tenant.update({
+        if (data.featureOverrides !== undefined) {
+            const incomingOverrides = this.parseFeatureOverrides(data.featureOverrides);
+            const adminMembers = await this.prisma.tenantMembership.findMany({
+                where: {
+                    tenantId: id,
+                    role: { in: ['OWNER', 'ADMIN'] },
+                },
+                include: {
+                    user: {
+                        select: { id: true, featureOverrides: true },
+                    },
+                },
+            });
+
+            for (const member of adminMembers) {
+                const existingOverrides = this.parseFeatureOverrides(member.user.featureOverrides);
+                const mergedOverrides: Record<string, any> = {
+                    ...incomingOverrides,
+                };
+                if (existingOverrides.dashboardLayouts !== undefined && mergedOverrides.dashboardLayouts === undefined) {
+                    mergedOverrides.dashboardLayouts = existingOverrides.dashboardLayouts;
+                }
+                if (existingOverrides.dashboardVersion !== undefined && mergedOverrides.dashboardVersion === undefined) {
+                    mergedOverrides.dashboardVersion = existingOverrides.dashboardVersion;
+                }
+                await this.prisma.user.update({
+                    where: { id: member.user.id },
+                    data: { featureOverrides: mergedOverrides },
+                });
+            }
+        }
+
+        const updatedTenant = await this.prisma.tenant.update({
             where: { id },
             data: updateData,
             select: {
@@ -175,8 +237,16 @@ export class UsersService {
                 plan: true,
                 subscriptionEndsAt: true,
                 updatedAt: true,
-            }
+            },
         });
+
+        const members = await this.prisma.tenantMembership.findMany({
+            where: { tenantId: id },
+            select: { userId: true },
+        });
+        await this.redis?.invalidateUsersAuthCache(members.map((m) => m.userId));
+
+        return updatedTenant;
     }
 
 
@@ -192,15 +262,40 @@ export class UsersService {
         return this.prisma.user.create({ data });
     }
 
-    async updateMySettings(id: string, data: { featureOverrides?: any; themePreference?: string }) {
+    async updateMySettings(id: string, data: UpdateSettingsDto) {
         const updateData: Prisma.UserUpdateInput = {};
 
-        if (data.featureOverrides !== undefined) {
-            updateData.featureOverrides = data.featureOverrides;
+        if (data.name !== undefined) {
+            updateData.name = data.name;
         }
 
-        if (data.themePreference !== undefined) {
+        if (data.themePreference != null) {
             updateData.themePreference = data.themePreference;
+        }
+
+        if (data.emailNotifications != null) {
+            updateData.emailNotifications = data.emailNotifications;
+        }
+
+        if (data.dashboardLayouts !== undefined || data.dashboardVersion !== undefined) {
+            const existingUser = await this.prisma.user.findUnique({
+                where: { id },
+                select: { featureOverrides: true },
+            });
+
+            const existingOverrides = this.parseFeatureOverrides(existingUser?.featureOverrides);
+            const mergedOverrides: Record<string, any> = {
+                ...existingOverrides,
+            };
+
+            if (data.dashboardLayouts !== undefined) {
+                mergedOverrides.dashboardLayouts = data.dashboardLayouts;
+            }
+            if (data.dashboardVersion !== undefined) {
+                mergedOverrides.dashboardVersion = data.dashboardVersion;
+            }
+
+            updateData.featureOverrides = mergedOverrides;
         }
 
         return this.prisma.user.update({
@@ -208,10 +303,12 @@ export class UsersService {
             data: updateData,
             select: {
                 id: true,
-                featureOverrides: true,
+                name: true,
                 themePreference: true,
+                emailNotifications: true,
+                featureOverrides: true,
                 updatedAt: true,
-            }
+            },
         });
     }
 }

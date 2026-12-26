@@ -28,3 +28,8 @@ venv/
 .venv/
 env/
 .env/
+
+# Secrets & generated artifacts
+evolution-api/qr.html
+*.pem
+*.key

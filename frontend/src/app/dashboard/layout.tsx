@@ -1,16 +1,14 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import Sidebar from "@/components/dashboard/Sidebar";
 import TopBar from "@/components/dashboard/TopBar";
 import SubscriptionWidget from "@/components/dashboard/SubscriptionWidget";
 import MobileNav from "@/components/dashboard/MobileNav";
-
-
 import CommandPalette from "@/components/ui/CommandPalette";
-
-import { useVenue } from "@/context/VenueContext";
+import { queryKeys, useCurrentUser } from "@/hooks/useQueries";
 
 export default function DashboardLayout({
     children,
@@ -19,67 +17,55 @@ export default function DashboardLayout({
 }) {
     const router = useRouter();
     const pathname = usePathname();
-    const { refreshVenues } = useVenue();
-    const [userRole, setUserRole] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
+    const queryClient = useQueryClient();
+    const { data: currentUser, isLoading, isError } = useCurrentUser(true);
 
+    // Handle return from MercadoPago checkout
     useEffect(() => {
-        const checkAuth = async () => {
-            try {
-                const { users } = await import('@/lib/api');
-                const response = await users.getMe();
-                const freshUser = response.data;
-                
-                localStorage.setItem("fieldiq_user", JSON.stringify(freshUser));
-                setUserRole(freshUser.role);
-                
-                // Refresh venues as well to ensure they are up to date with the current user/tenant
-                refreshVenues();
-                
-                // Logic for redirection based on roles and status
-                handleRoleBasedRedirection(freshUser);
-            } catch (err) {
-                console.error("Auth check failed:", err);
-                router.push("/login");
-            } finally {
-                setIsLoading(false);
-            }
-        };
-
-        checkAuth();
-    }, [pathname]);
-
-    const handleRoleBasedRedirection = (user: any) => {
-        // Handle return from MercadoPago
+        if (typeof window === "undefined") return;
         const urlParams = new URLSearchParams(window.location.search);
-        const paymentStatus = urlParams.get('status');
+        const paymentStatus = urlParams.get("status");
 
-        if (paymentStatus === 'success' || paymentStatus === 'approved') {
-            window.location.href = '/dashboard';
+        if (paymentStatus === "success" || paymentStatus === "approved") {
+            queryClient.invalidateQueries({ queryKey: queryKeys.me });
+            router.replace("/dashboard");
+        }
+    }, [pathname, queryClient, router]);
+
+    // Redirect unauthenticated users
+    useEffect(() => {
+        if (isError || (!isLoading && !currentUser)) {
+            router.replace("/login");
+        }
+    }, [isError, isLoading, currentUser, router]);
+
+    // Role and subscription status guard
+    useEffect(() => {
+        if (!currentUser) return;
+
+        if (currentUser.role === "SUPER_ADMIN") {
+            if (!pathname.startsWith("/dashboard/super-admin") && !pathname.startsWith("/dashboard/settings")) {
+                router.replace("/dashboard/super-admin");
+            }
             return;
         }
 
-        if (user.role === 'SUPER_ADMIN') {
-            if (!pathname.startsWith('/dashboard/super-admin') && !pathname.startsWith('/dashboard/settings')) {
-                router.push('/dashboard/super-admin');
-            }
-        } else if (user.role === 'ADMIN') {
-            const now = new Date();
-            const isExpired = user.subscriptionEndsAt && new Date(user.subscriptionEndsAt) <= now;
+        if (currentUser.role === "ADMIN") {
+            const isExpired = Boolean(
+                currentUser.subscriptionEndsAt && new Date(currentUser.subscriptionEndsAt) <= new Date(),
+            );
 
-            if (!user.isActive || isExpired) {
-                if (!pathname.startsWith('/dashboard/billing')) {
-                    router.push('/dashboard/billing');
+            if (!currentUser.isActive || isExpired) {
+                if (!pathname.startsWith("/dashboard/billing")) {
+                    router.replace("/dashboard/billing");
                 }
-            } else {
-                if (pathname.startsWith('/dashboard/super-admin')) {
-                    router.push('/dashboard');
-                }
+            } else if (pathname.startsWith("/dashboard/super-admin")) {
+                router.replace("/dashboard");
             }
         }
-    };
+    }, [currentUser, pathname, router]);
 
-    if (isLoading) {
+    if (isLoading || !currentUser) {
         return (
             <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-[#0e0e0e]">
                 <div className="h-8 w-8 animate-spin rounded-full border-4 border-accent border-t-transparent"></div>
@@ -98,7 +84,7 @@ export default function DashboardLayout({
                 <div className="sticky top-0 z-50 w-full bg-slate-50/80 dark:bg-[#0e0e0e]/80 backdrop-blur-xl border-b border-[#484847]/30 shadow-sm transition-all duration-300">
                     <TopBar />
                 </div>
-                
+
                 <main className="p-4 sm:p-6 lg:p-8 flex-1 pb-24 lg:pb-12 w-full max-w-7xl mx-auto lg:mx-0">
                     {children}
                 </main>
@@ -109,9 +95,7 @@ export default function DashboardLayout({
             <CommandPalette />
             <MobileNav />
             {/* Show floating subscription widget for active ADMIN users only */}
-            {userRole === 'ADMIN' && <SubscriptionWidget />}
+            {currentUser.role === "ADMIN" && <SubscriptionWidget />}
         </div>
     );
-
-
 }

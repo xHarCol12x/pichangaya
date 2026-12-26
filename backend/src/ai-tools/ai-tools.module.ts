@@ -1,10 +1,11 @@
 import { Module } from '@nestjs/common';
 import { AiToolsController } from './ai-tools.controller';
 import { AiToolsService } from './ai-tools.service';
-import { PrismaService } from '../prisma.service';
+import { BookingsModule } from '../bookings/bookings.module';
 
 @Module({
+  imports: [BookingsModule],
   controllers: [AiToolsController],
-  providers: [AiToolsService, PrismaService]
+  providers: [AiToolsService],
 })
 export class AiToolsModule { }

@@ -1,16 +1,43 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { RedisService } from '../redis/redis.service';
+
+const ACTIVE_PLANS_CACHE_KEY = 'plans:active';
+const ACTIVE_PLANS_CACHE_TTL_SECONDS = 300;
 
 @Injectable()
 export class PlansService {
-    constructor(private prisma: PrismaService, private auditService: AuditService) { }
+    constructor(
+        private prisma: PrismaService,
+        private auditService: AuditService,
+        @Optional() private redis?: RedisService,
+    ) { }
 
     async findAllActive() {
-        return this.prisma.subscriptionPlan.findMany({
+        const cached = await this.redis?.getJson<any[]>(ACTIVE_PLANS_CACHE_KEY);
+        if (cached) {
+            return cached;
+        }
+
+        const plans = await this.prisma.subscriptionPlan.findMany({
             where: { isActive: true },
             orderBy: { priceMensual: 'asc' }
         });
+
+        const normalizedPlans = plans.map((plan) => ({
+            ...plan,
+            priceMensual: Number(plan.priceMensual),
+            priceAnual: Number(plan.priceAnual),
+        }));
+
+        await this.redis?.setJson(
+            ACTIVE_PLANS_CACHE_KEY,
+            normalizedPlans,
+            ACTIVE_PLANS_CACHE_TTL_SECONDS,
+        );
+
+        return normalizedPlans;
     }
 
     async findAll() {
@@ -27,6 +54,8 @@ export class PlansService {
             where: { id },
             data
         });
+
+        await this.redis?.del(ACTIVE_PLANS_CACHE_KEY);
 
         await this.auditService.log(
             'PLAN_UPDATED',
@@ -46,6 +75,8 @@ export class PlansService {
         const newPlan = await this.prisma.subscriptionPlan.create({
             data
         });
+
+        await this.redis?.del(ACTIVE_PLANS_CACHE_KEY);
 
         await this.auditService.log(
             'PLAN_CREATED',

@@ -1,5 +1,4 @@
 import React from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 
 interface FieldMiniMapProps {
     type: string;
@@ -315,19 +314,13 @@ const FieldMiniMap: React.FC<FieldMiniMapProps> = ({ type, surface }) => {
                 )}
 
                 {/* Players */}
-                <AnimatePresence>
-                    {formation.map((player) => (
-                        <motion.div
-                            key={`${type}-${player.id}`}
-                            initial={{ scale: 0, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1, x: '-50%', y: '-50%' }}
-                            exit={{ scale: 0, opacity: 0 }}
-                            transition={{ type: 'spring', stiffness: 200, damping: 15 }}
-                            style={{ left: `${player.x}%`, top: `${player.y}%` }}
-                            className={`absolute w-3 h-3 rounded-full ${player.id.startsWith('l') ? styles.dotLocal : styles.dotAway}`}
-                        />
-                    ))}
-                </AnimatePresence>
+                {formation.map((player) => (
+                    <div
+                        key={`${type}-${player.id}`}
+                        style={{ left: `${player.x}%`, top: `${player.y}%` }}
+                        className={`absolute w-3 h-3 rounded-full -translate-x-1/2 -translate-y-1/2 transition-all duration-300 ease-out ${player.id.startsWith('l') ? styles.dotLocal : styles.dotAway}`}
+                    />
+                ))}
             </div>
         </div>
     );

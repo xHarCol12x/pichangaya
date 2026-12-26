@@ -1,9 +1,12 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Logger } from '@nestjs/common';
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { EmailService } from '../email/email.service';
 
-@Processor('email-queue')
+@Processor('email-queue', { concurrency: 5 })
 export class EmailProcessor extends WorkerHost {
+    private readonly logger = new Logger(EmailProcessor.name);
+
     constructor(private readonly emailService: EmailService) {
         super();
     }
@@ -17,7 +20,15 @@ export class EmailProcessor extends WorkerHost {
             case 'password-reset':
                 return this.emailService.sendPasswordResetEmail(to, data.link);
             default:
-                console.warn(`Unknown email job type: ${type}`);
+                this.logger.warn(`Unknown email job type: ${type}`);
         }
+    }
+
+    @OnWorkerEvent('failed')
+    onFailed(job: Job | undefined, error: Error) {
+        this.logger.error(
+            `Email job ${job?.id ?? 'unknown'} (${job?.name ?? 'n/a'}) failed on attempt ${job?.attemptsMade ?? 0}: ${error.message}`,
+            error.stack,
+        );
     }
 }

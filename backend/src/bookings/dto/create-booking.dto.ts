@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsNumber, IsPositive, IsUUID, IsDateString, ValidateIf } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsNumber, IsPositive, IsUUID, IsDateString, ValidateIf, IsIn } from 'class-validator';
 
 export class CreateBookingDto {
     @IsDateString({}, { message: 'La fecha de inicio debe ser una fecha ISO válida.' })
@@ -11,11 +11,12 @@ export class CreateBookingDto {
 
     @IsNumber({}, { message: 'El precio total debe ser un número válido.' })
     @IsPositive({ message: 'El precio total debe ser un valor positivo.' })
-    @IsNotEmpty({ message: 'El precio total es obligatorio.' })
-    totalPrice: number;
+    @IsOptional()
+    totalPrice?: number;
 
     @IsString({ message: 'El estado de la reserva debe ser una cadena de texto.' })
     @IsNotEmpty({ message: 'El estado de la reserva es obligatorio.' })
+    @IsIn(['PENDING', 'CONFIRMED', 'CANCELLED'], { message: 'Estado de reserva inválido.' })
     status: string;
 
     @IsString({ message: 'El método de pago debe ser una cadena de texto.' })
