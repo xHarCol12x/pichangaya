@@ -51,9 +51,9 @@ export class AiToolsService {
         }
     }
 
-    async getAvailability(date: string, venueId: string, tenantId: string) {
-        if (!date || !venueId) {
-            throw new BadRequestException('date and venueId are required');
+    async getAvailability(date: string, venueId: string | undefined, tenantId: string) {
+        if (!date) {
+            throw new BadRequestException('date is required');
         }
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
             throw new BadRequestException('Invalid date format. Expected YYYY-MM-DD.');
@@ -66,37 +66,41 @@ export class AiToolsService {
             throw new BadRequestException('Invalid date value.');
         }
 
-        const venue = await this.prisma.venue.findFirst({
-            where: { id: venueId, tenantId, deletedAt: null },
-            include: {
-                tenant: {
-                    select: { id: true, isActive: true, subscriptionEndsAt: true },
-                },
+        // Without a venue, the bot gets the fields of every venue and lets the customer choose
+        const venues = await this.prisma.venue.findMany({
+            where: { tenantId, deletedAt: null, ...(venueId ? { id: venueId } : {}) },
+            select: {
+                id: true,
+                name: true,
+                tenant: { select: { isActive: true, subscriptionEndsAt: true } },
             },
         });
-        if (!venue) {
+        if (venues.length === 0) {
             throw new NotFoundException('Venue not found');
         }
-        this.assertTenantActive(venue.tenant);
+        this.assertTenantActive(venues[0].tenant);
 
-        const fields = await this.prisma.field.findMany({
-            where: { venueId, deletedAt: null },
-        });
-        const bookings = await this.prisma.booking.findMany({
-            where: {
-                field: { venueId, deletedAt: null },
-                deletedAt: null,
-                startTime: { lt: day.end },
-                endTime: { gt: day.start },
-                status: { not: 'CANCELLED' },
-            },
-        });
+        const venueNames = new Map(venues.map((venue) => [venue.id, venue.name]));
+        const inVenues = { venueId: { in: [...venueNames.keys()] }, deletedAt: null };
+        const [fields, bookings] = await Promise.all([
+            this.prisma.field.findMany({ where: inVenues }),
+            this.prisma.booking.findMany({
+                where: {
+                    field: inVenues,
+                    deletedAt: null,
+                    startTime: { lt: day.end },
+                    endTime: { gt: day.start },
+                    status: { not: 'CANCELLED' },
+                },
+            }),
+        ]);
 
         const summary = fields.map((f) => {
             const fieldBookings = bookings.filter((b) => b.fieldId === f.id);
             return {
                 id: f.id,
                 name: f.name,
+                sede: venueNames.get(f.venueId),
                 type: f.type,
                 pricePerHour: Number(f.pricePerHour),
                 ocupado_en_estos_horarios: fieldBookings.map((b) => ({
@@ -151,7 +155,7 @@ export class AiToolsService {
     }
 
     async createBooking(data: CreateAiBookingDto, tenantId: string) {
-        const { venueId, clientName, clientPhone, fieldId, startTime, endTime } = data;
+        const { clientName, clientPhone, fieldId, startTime, endTime } = data;
         const sTime = new Date(startTime);
         const eTime = new Date(endTime);
 
@@ -160,33 +164,30 @@ export class AiToolsService {
         }
         this.assertBotSchedule(sTime, eTime);
 
-        const venue = await this.prisma.venue.findFirst({
-            where: { id: venueId, tenantId, deletedAt: null },
+        const field = await this.prisma.field.findFirst({
+            where: {
+                id: fieldId,
+                deletedAt: null,
+                venue: { tenantId, deletedAt: null, ...(data.venueId ? { id: data.venueId } : {}) },
+            },
             include: {
-                tenant: {
-                    select: { id: true, isActive: true, subscriptionEndsAt: true },
+                venue: {
+                    select: { tenant: { select: { isActive: true, subscriptionEndsAt: true } } },
                 },
             },
         });
-        if (!venue) {
-            throw new NotFoundException('Venue not found');
-        }
-        this.assertTenantActive(venue.tenant);
-
-        const tenantMember = await this.prisma.tenantMembership.findFirst({
-            where: { tenantId: venue.tenantId, role: { in: ['OWNER', 'ADMIN'] } },
-            select: { userId: true },
-        });
-
-        if (!tenantMember) {
-            throw new BadRequestException('No se encontró un administrador para este negocio.');
-        }
-
-        const field = await this.prisma.field.findFirst({
-            where: { id: fieldId, venueId, deletedAt: null },
-        });
         if (!field) {
             throw new NotFoundException('Field not found');
+        }
+        this.assertTenantActive(field.venue.tenant);
+        const { venueId } = field;
+
+        const tenantMember = await this.prisma.tenantMembership.findFirst({
+            where: { tenantId, role: { in: ['OWNER', 'ADMIN'] } },
+            select: { userId: true },
+        });
+        if (!tenantMember) {
+            throw new BadRequestException('No se encontró un administrador para este negocio.');
         }
 
         let client = await this.prisma.client.findFirst({
@@ -234,16 +235,14 @@ export class AiToolsService {
             booking.totalPrice !== undefined && booking.totalPrice !== null
                 ? Number(booking.totalPrice)
                 : Number((Number(field.pricePerHour) * hours).toFixed(2));
-        const frontendBaseUrl = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
 
         return {
             success: true,
             bookingId: booking.id,
             mensaje_para_ia:
-                'Reserva creada con éxito. Informa al cliente que el total es ' +
-                price +
-                ' y pásale el link de pago.',
-            link_pago: `${frontendBaseUrl}/pagar/${booking.id}`,
+                `Reserva registrada, pendiente de confirmación. Informa al cliente que el total es S/ ${price} ` +
+                'y que el pago se coordina directamente con el local. No envíes ningún link de pago.',
+            total: price,
         };
     }
 }

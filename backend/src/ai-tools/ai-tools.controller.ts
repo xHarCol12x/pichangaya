@@ -28,7 +28,7 @@ export class AiToolsController {
         @Headers('x-ai-token') token: string,
         @Headers('x-tenant-id') headerTenantId: string,
         @Query('date') date: string,
-        @Query('venueId') venueId: string,
+        @Query('venueId') venueId: string | undefined,
     ) {
         this.checkAuth(token);
         const tenantId = this.resolveTenantId(headerTenantId);

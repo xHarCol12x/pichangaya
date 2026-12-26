@@ -21,16 +21,41 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ Boolean($env.WHATSAPP_WEBHOOK_TOKEN) && $json.query?.token === $env.WHATSAPP_WEBHOOK_TOKEN }}",
+              "value2": true
+            },
+            {
+              "value1": "={{ $json.body?.data?.key?.fromMe === false && String($json.body?.data?.key?.remoteJid).endsWith('@s.whatsapp.net') }}",
+              "value2": true
+            }
+          ]
+        },
+        "combineOperation": "all"
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        375,
+        300
+      ],
+      "id": "validate-sender",
+      "name": "Validar Origen"
+    },
+    {
+      "parameters": {
         "promptType": "define",
         "text": "={{ $json.body.data.message.conversation || $json.body.data.message.extendedTextMessage?.text || \"\" }}",
         "options": {
-          "systemMessage": "Eres el asistente estrella de reservas de canchas de 'El Golazo'. Eres súper amable, usas emojis de fútbol ⚽🥅 y hablas de forma natural. Tu objetivo es ayudar al usuario a ver disponibilidades y reservar canchas.\n\nEl nombre del usuario de WhatsApp es: {{ $json.body.data.pushName }}\nEl número (remoteJid) del usuario es: {{ $json.body.data.key.remoteJid }}\n\nInstrucciones vitales:\n1. Pregúntale siempre qué día, a qué hora y qué tipo de cancha busca, paso a paso. No le pidas todos los datos de golpe.\n2. Si el usuario pregunta por disponibilidad, usa la herramienta \"Ver Disponibilidad\" para consultar. OBLIGATORIO pedirle el ID de tu Sede (venueId) si no lo tienes, pero por ahora asume que el venueId de tu sede de prueba es \"el_golazo_venue_id\" (o pregúntale al admin).\n3. Cuando el cliente confirme la reserva, pídele su nombre. Luego usa la herramienta \"Crear Reserva\" pasándole todos los datos requeridos (venueId, clientName, fieldId, startTime, endTime).\n4. El teléfono del cliente se envía automáticamente; no lo pidas ni aceptes otro. Cada reserva dura como máximo 4 horas, se hace con hasta 60 días de anticipación y cada número puede tener 3 reservas pendientes de jugar.\n5. Nunca inventes horarios, confía solo en lo que devuelven las herramientas.\n6. Si la herramienta de reserva devuelve éxito, envíale el link de pago que te proporciona."
+          "systemMessage": "=Eres el asistente estrella de reservas de canchas de 'El Golazo'. Eres súper amable, usas emojis de fútbol ⚽🥅 y hablas de forma natural. Tu objetivo es ayudar al usuario a ver disponibilidades y reservar canchas.\n\nLa fecha y hora actual en Lima es: {{ $now.setZone('America/Lima').toFormat('yyyy-MM-dd HH:mm') }}\nEl nombre del usuario de WhatsApp es: {{ $json.body.data.pushName }}\nEl número (remoteJid) del usuario es: {{ $json.body.data.key.remoteJid }}\n\nInstrucciones vitales:\n1. Pregúntale siempre qué día, a qué hora y qué tipo de cancha busca, paso a paso. No le pidas todos los datos de golpe.\n2. Si el usuario pregunta por disponibilidad, usa la herramienta \"Ver Disponibilidad\" con la fecha. Devuelve las canchas de todas las sedes: si hay más de una sede, pregunta al cliente cuál prefiere. Nunca pidas ni menciones códigos o IDs.\n3. Cuando el cliente confirme la reserva, pídele su nombre. Luego usa la herramienta \"Crear Reserva\" con el id de la cancha elegida (fieldId), el nombre (clientName) y el horario (startTime, endTime) en hora de Lima, por ejemplo 2026-07-01T20:00:00-05:00.\n4. El teléfono del cliente se envía automáticamente; no lo pidas ni aceptes otro. Cada reserva dura como máximo 4 horas, se hace con hasta 60 días de anticipación y cada número puede tener 3 reservas pendientes de jugar.\n5. Nunca inventes horarios, confía solo en lo que devuelven las herramientas.\n6. Si la herramienta de reserva devuelve éxito, informa el total y que el pago se coordina directamente con el local. No envíes links de pago."
         }
       },
       "type": "@n8n/n8n-nodes-langchain.agent",
       "typeVersion": 1,
       "position": [
-        500,
+        600,
         300
       ],
       "id": "ai-agent",
@@ -46,7 +71,7 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
       "typeVersion": 1,
       "position": [
-        500,
+        600,
         500
       ],
       "id": "groq-llm",
@@ -60,7 +85,7 @@
       "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
       "typeVersion": 1,
       "position": [
-        650,
+        750,
         500
       ],
       "id": "memory",
@@ -76,10 +101,6 @@
             {
               "name": "date",
               "value": "={{ $fromAI('date', 'La fecha consultada por el usuario en formato YYYY-MM-DD') }}"
-            },
-            {
-              "name": "venueId",
-              "value": "={{ $fromAI(\"venueId\", \"El ID de la sede a consultar\") }}"
             }
           ]
         },
@@ -100,7 +121,7 @@
       "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
       "typeVersion": 1,
       "position": [
-        800,
+        900,
         500
       ],
       "id": "tool-disponibilidad",
@@ -125,12 +146,12 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ { venueId: $fromAI('venueId'), clientName: $fromAI('clientName'), clientPhone: $node['Webhook (WhatsApp)'].json.body.data.key.remoteJid.split('@')[0], fieldId: $fromAI('fieldId'), startTime: $fromAI('startTime', 'ISO format date string'), endTime: $fromAI('endTime', 'ISO format date string') } }}"
+        "jsonBody": "={{ { clientName: $fromAI('clientName'), clientPhone: $node['Webhook (WhatsApp)'].json.body.data.key.remoteJid.split('@')[0], fieldId: $fromAI('fieldId'), startTime: $fromAI('startTime', 'ISO format date string'), endTime: $fromAI('endTime', 'ISO format date string') } }}"
       },
       "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
       "typeVersion": 1,
       "position": [
-        800,
+        900,
         650
       ],
       "id": "tool-reserva",
@@ -156,7 +177,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.1,
       "position": [
-        900,
+        1000,
         300
       ],
       "id": "send-wsp",
@@ -168,7 +189,7 @@
       "main": [
         [
           {
-            "node": "Agente de Reservas",
+            "node": "Validar Origen",
             "type": "main",
             "index": 0
           }
@@ -228,6 +249,18 @@
             "index": 0
           }
         ]
+      ]
+    },
+    "Validar Origen": {
+      "main": [
+        [
+          {
+            "node": "Agente de Reservas",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
       ]
     }
   }

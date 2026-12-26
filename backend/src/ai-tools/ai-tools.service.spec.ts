@@ -10,7 +10,7 @@ describe('AiToolsService', () => {
 
   const mockPrisma = {
     venue: {
-      findFirst: jest.fn(),
+      findMany: jest.fn(),
     },
     tenantMembership: {
       findFirst: jest.fn(),
@@ -44,7 +44,6 @@ describe('AiToolsService', () => {
 
   beforeEach(async () => {
     jest.useFakeTimers({ now: new Date('2026-06-20T12:00:00.000Z'), advanceTimers: true });
-    process.env.FRONTEND_URL = 'https://app.pichangalibre.xyz';
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -63,12 +62,12 @@ describe('AiToolsService', () => {
   });
 
   it('delegates booking creation to BookingsService.create and preserves response shape', async () => {
-    mockPrisma.venue.findFirst.mockResolvedValue(activeVenue);
     mockPrisma.tenantMembership.findFirst.mockResolvedValue({ userId: 'admin-1' });
     mockPrisma.field.findFirst.mockResolvedValue({
       id: 'field-1',
       venueId: 'venue-1',
       pricePerHour: new Prisma.Decimal('65.00'),
+      venue: activeVenue,
     });
     mockPrisma.client.findFirst.mockResolvedValue({ id: 'client-1', phone: '999111222' });
     mockBookingsService.create.mockResolvedValue({
@@ -103,18 +102,18 @@ describe('AiToolsService', () => {
       success: true,
       bookingId: 'booking-123',
       mensaje_para_ia:
-        'Reserva creada con éxito. Informa al cliente que el total es 130 y pásale el link de pago.',
-      link_pago: 'https://app.pichangalibre.xyz/pagar/booking-123',
+        'Reserva registrada, pendiente de confirmación. Informa al cliente que el total es S/ 130 y que el pago se coordina directamente con el local. No envíes ningún link de pago.',
+      total: 130,
     });
   });
 
   it('recovers cleanly from a concurrent P2002 client-creation race by re-fetching active client', async () => {
-    mockPrisma.venue.findFirst.mockResolvedValue(activeVenue);
     mockPrisma.tenantMembership.findFirst.mockResolvedValue({ userId: 'admin-1' });
     mockPrisma.field.findFirst.mockResolvedValue({
       id: 'field-1',
       venueId: 'venue-1',
       pricePerHour: new Prisma.Decimal('50.00'),
+      venue: activeVenue,
     });
     mockPrisma.client.findFirst
       .mockResolvedValueOnce(null)
@@ -161,7 +160,6 @@ describe('AiToolsService', () => {
     ['more than 60 days ahead', '2026-09-01T18:00:00.000Z', '2026-09-01T19:00:00.000Z'],
     ['longer than 4 hours', '2026-07-01T10:00:00.000Z', '2026-07-01T14:30:00.000Z'],
   ])('rejects a booking %s before writing anything', async (_case, startTime, endTime) => {
-    mockPrisma.venue.findFirst.mockResolvedValue(activeVenue);
     await expect(
       service.createBooking(
         {
@@ -180,9 +178,9 @@ describe('AiToolsService', () => {
   });
 
   it('reports availability for the Lima day, including bookings that overlap its edges', async () => {
-    mockPrisma.venue.findFirst.mockResolvedValue(activeVenue);
+    mockPrisma.venue.findMany.mockResolvedValue([{ ...activeVenue, name: 'Sede Norte' }]);
     mockPrisma.field.findMany.mockResolvedValue([
-      { id: 'field-1', name: 'Cancha 1', type: 'F5', pricePerHour: new Prisma.Decimal('80') },
+      { id: 'field-1', venueId: 'venue-1', name: 'Cancha 1', type: 'F5', pricePerHour: new Prisma.Decimal('80') },
     ]);
     mockPrisma.booking.findMany.mockResolvedValue([
       {
@@ -192,7 +190,7 @@ describe('AiToolsService', () => {
       },
     ]);
 
-    const res = await service.getAvailability('2026-07-01', 'venue-1', 'tenant-1');
+    const res = await service.getAvailability('2026-07-01', undefined, 'tenant-1');
 
     expect(mockPrisma.booking.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -202,6 +200,7 @@ describe('AiToolsService', () => {
         }),
       }),
     );
+    expect(res.canchas[0].sede).toBe('Sede Norte');
     expect(res.canchas[0].ocupado_en_estos_horarios).toEqual([
       { desde: '2026-07-01T20:00:00-05:00', hasta: '2026-07-01T21:00:00-05:00' },
     ]);

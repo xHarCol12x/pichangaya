@@ -1,9 +1,10 @@
-import { IsDateString, IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import { IsDateString, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class CreateAiBookingDto {
+    /** Optional: the field already belongs to one venue. */
+    @IsOptional()
     @IsString()
-    @IsNotEmpty()
-    venueId: string;
+    venueId?: string;
 
     @IsString()
     @IsNotEmpty()
