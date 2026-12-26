@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { Field, Venue } from '@prisma/client';
+import { assertNoUpcomingBookings } from '../fields/upcoming-bookings.util';
 
 export interface VenueStats {
     fields: number;
@@ -138,15 +139,20 @@ export class VenuesService {
     }
 
     async remove(id: string, tenantId: string): Promise<Venue> {
-        const existing = await this.prisma.venue.findFirst({ where: { id, tenantId, deletedAt: null } });
-        if (!existing) {
-            throw new NotFoundException('Sede no encontrada o no tienes permisos.');
-        }
-        
-        // Soft delete
-        return this.prisma.venue.update({
-            where: { id },
-            data: { deletedAt: new Date() }
+        return this.prisma.$transaction(async (tx) => {
+            const existing = await tx.venue.findFirst({
+                where: { id, tenantId, deletedAt: null },
+                select: { id: true },
+            });
+            if (!existing) {
+                throw new NotFoundException('Sede no encontrada o no tienes permisos.');
+            }
+            const fields = await tx.field.findMany({
+                where: { venueId: id, deletedAt: null },
+                select: { id: true },
+            });
+            await assertNoUpcomingBookings(tx, fields.map((field) => field.id), 'la sede');
+            return tx.venue.update({ where: { id }, data: { deletedAt: new Date() } });
         });
     }
 }

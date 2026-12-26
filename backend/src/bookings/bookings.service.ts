@@ -254,6 +254,10 @@ export class BookingsService {
         return runScheduleWriteWithRetry(
             this.prisma,
             async (tx) => {
+                // Locked before reading it, so a field being removed is seen as removed
+                if (data.status !== 'CANCELLED') {
+                    await lockFieldSchedule(tx, data.fieldId);
+                }
                 const field = await tx.field.findFirst({
                     where: {
                         id: data.fieldId,
@@ -292,7 +296,6 @@ export class BookingsService {
                 }
 
                 if (data.status !== 'CANCELLED') {
-                    await lockFieldSchedule(tx, data.fieldId);
                     const existing = await tx.booking.findFirst({
                         where: {
                             fieldId: data.fieldId,
@@ -356,6 +359,12 @@ export class BookingsService {
                     throw new NotFoundException('Reserva no encontrada o no tienes permisos.');
                 }
 
+                const nextFieldId = data.fieldId || existing.fieldId;
+                const nextStatus = data.status ?? existing.status;
+                if (nextStatus !== 'CANCELLED') {
+                    await lockFieldSchedule(tx, nextFieldId);
+                }
+
                 let targetFieldPrice: unknown = existing.field?.pricePerHour;
 
                 if (data.fieldId && data.fieldId !== existing.fieldId) {
@@ -389,10 +398,8 @@ export class BookingsService {
                     }
                 }
 
-                const nextFieldId = data.fieldId || existing.fieldId;
                 const nextStartTime = data.startTime ? new Date(data.startTime) : existing.startTime;
                 const nextEndTime = data.endTime ? new Date(data.endTime) : existing.endTime;
-                const nextStatus = data.status ?? existing.status;
 
                 if (
                     Number.isNaN(nextStartTime.getTime()) ||
@@ -439,7 +446,6 @@ export class BookingsService {
                 }
 
                 if (nextStatus !== 'CANCELLED') {
-                    await lockFieldSchedule(tx, nextFieldId);
                     const collision = await tx.booking.findFirst({
                         where: {
                             id: { not: id },
