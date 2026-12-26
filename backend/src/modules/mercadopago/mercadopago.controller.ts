@@ -2,6 +2,7 @@ import { Controller, Post, Body, Req, UseGuards } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { MercadoPagoService } from './mercadopago.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { TenantRoles, TenantRolesGuard } from '../../auth/tenant-roles.guard';
 import { AllowInactiveSubscription } from '../../auth/allow-inactive-subscription.decorator';
 import { CreateCheckoutDto } from './dto/create-checkout.dto';
 
@@ -9,7 +10,8 @@ import { CreateCheckoutDto } from './dto/create-checkout.dto';
 export class MercadoPagoController {
     constructor(private readonly mpService: MercadoPagoService) { }
 
-    @UseGuards(JwtAuthGuard)
+    @UseGuards(JwtAuthGuard, TenantRolesGuard)
+    @TenantRoles('OWNER', 'ADMIN')
     @AllowInactiveSubscription()
     @Post('create-preference')
     async createPreference(
@@ -24,7 +26,8 @@ export class MercadoPagoController {
         );
     }
 
-    @UseGuards(JwtAuthGuard)
+    @UseGuards(JwtAuthGuard, TenantRolesGuard)
+    @TenantRoles('OWNER', 'ADMIN')
     @AllowInactiveSubscription()
     @Post('create-subscription')
     async createSubscription(@Req() req: any, @Body() body: CreateCheckoutDto) {

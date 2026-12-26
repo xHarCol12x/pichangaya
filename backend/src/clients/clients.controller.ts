@@ -1,12 +1,13 @@
 import { Controller, Get, Post, Body, Patch, Param, Delete, UseGuards, Request, Query } from '@nestjs/common';
 import { ClientsService } from './clients.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { TenantRoles, TenantRolesGuard } from '../auth/tenant-roles.guard';
 import { CreateClientDto } from './dto/create-client.dto';
 import { UpdateClientDto } from './dto/update-client.dto';
 import { GetClientsQueryDto } from './dto/get-clients-query.dto';
 
 @Controller('clients')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, TenantRolesGuard)
 export class ClientsController {
     constructor(private readonly clientsService: ClientsService) { }
 
@@ -25,6 +26,7 @@ export class ClientsController {
         return this.clientsService.update(id, req.user.tenantId, updateClientDto);
     }
 
+    @TenantRoles('OWNER', 'ADMIN')
     @Delete(':id')
     remove(@Param('id') id: string, @Request() req) {
         return this.clientsService.remove(id, req.user.tenantId);
