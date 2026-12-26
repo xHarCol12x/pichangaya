@@ -250,7 +250,7 @@ function BillingContent() {
                             Potencia tu cuenta
                         </h1>
                         <p className="text-foreground/40 text-base max-w-md mx-auto">
-                            Sube de plan o extiende tu suscripción. Los días restantes se conservan.
+                            Sube de plan o extiende tu suscripción. Si renuevas el mismo plan, los días restantes se conservan.
                         </p>
                     </>
                 ) : (
@@ -362,6 +362,9 @@ function BillingContent() {
 
             {/* Pay button + trust */}
             <div className="plans-footer opacity-0 max-w-md mx-auto space-y-4">
+                <p className="text-center text-xs text-foreground/60">
+                    Si cambias de plan, el tiempo que te queda se convierte según el precio del nuevo plan.
+                </p>
                 <button
                     onClick={handlePay}
                     disabled={status === "loading" || !activePlan}
