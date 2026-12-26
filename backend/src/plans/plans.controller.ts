@@ -4,6 +4,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { Role } from '@prisma/client';
+import { CreatePlanDto, UpdatePlanDto } from './dto/plan.dto';
 
 @Controller('plans')
 export class PlansController {
@@ -26,14 +27,14 @@ export class PlansController {
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(Role.SUPER_ADMIN)
     @Patch(':id')
-    updatePlan(@Param('id') id: string, @Body() body: any, @Request() req) {
+    updatePlan(@Param('id') id: string, @Body() body: UpdatePlanDto, @Request() req) {
         return this.plansService.update(id, body, req.user.userId);
     }
 
     @UseGuards(JwtAuthGuard, RolesGuard)
     @Roles(Role.SUPER_ADMIN)
     @Post()
-    createPlan(@Body() body: any, @Request() req) {
+    createPlan(@Body() body: CreatePlanDto, @Request() req) {
         return this.plansService.create(body, req.user.userId);
     }
 }

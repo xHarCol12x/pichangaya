@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 
 export type PlanPermission = 'canDeleteBookings' | 'canUsePredictiveAI';
@@ -53,6 +53,17 @@ export class PlanAccessService {
             return true;
         }
         return (await this.getPlanPermissions(tenant.plan))[permission] === true;
+    }
+
+    /** `onlyActive` is for customers choosing a plan; a super admin may also assign retired ones. */
+    async assertPlanExists(code: string, { onlyActive = false } = {}): Promise<void> {
+        const plan = await this.prisma.subscriptionPlan.findUnique({
+            where: { code },
+            select: { isActive: true },
+        });
+        if (!plan || (onlyActive && !plan.isActive)) {
+            throw new BadRequestException('El plan seleccionado no existe o no está disponible.');
+        }
     }
 
     /** Returns null when the plan has no limit. */

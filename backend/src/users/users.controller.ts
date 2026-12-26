@@ -1,5 +1,6 @@
-import { Controller, Get, Patch, Param, Body, UseGuards, Request } from '@nestjs/common';
+import { Controller, Get, Patch, Post, Param, Body, UseGuards, Request } from '@nestjs/common';
 import { UsersService } from './users.service';
+import { TenantsAdminService } from './tenants-admin.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -7,11 +8,15 @@ import { AllowInactiveSubscription } from '../auth/allow-inactive-subscription.d
 import { Role } from '@prisma/client';
 
 import { UpdateSettingsDto } from './dto/update-settings.dto';
+import { CreateTenantDto, UpdateTenantSubscriptionDto } from './dto/tenant-admin.dto';
 
 @Controller('users')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class UsersController {
-    constructor(private readonly usersService: UsersService) { }
+    constructor(
+        private readonly usersService: UsersService,
+        private readonly tenantsAdmin: TenantsAdminService,
+    ) { }
 
     @Get()
     @Roles(Role.SUPER_ADMIN)
@@ -32,33 +37,37 @@ export class UsersController {
         return this.usersService.updateMySettings(req.user.userId, body);
     }
 
-    // GET /users/tenants — lista todos los tenants (ADMIN)
     @Get('tenants')
     @Roles(Role.SUPER_ADMIN)
     findTenants() {
-        return this.usersService.findTenants();
+        return this.tenantsAdmin.findAll();
     }
 
-    // GET /users/tenants/:id — detalle completo de un tenant
+    @Post('tenants/manual')
+    @Roles(Role.SUPER_ADMIN)
+    createTenant(@Body() body: CreateTenantDto, @Request() req: any) {
+        return this.tenantsAdmin.create(body, req.user.userId);
+    }
+
     @Get('tenants/:id')
     @Roles(Role.SUPER_ADMIN)
     findTenantById(@Param('id') id: string) {
-        return this.usersService.findTenantById(id);
+        return this.tenantsAdmin.findOne(id);
     }
 
-    // PATCH /users/tenants/:id/subscription — actualizar suscripción
+    @Get('tenants/:id/stats')
+    @Roles(Role.SUPER_ADMIN)
+    getTenantStats(@Param('id') id: string) {
+        return this.tenantsAdmin.getStats(id);
+    }
+
     @Patch('tenants/:id/subscription')
     @Roles(Role.SUPER_ADMIN)
     updateSubscription(
         @Param('id') id: string,
-        @Body() body: {
-            plan?: string;
-            isActive?: boolean;
-            subscriptionEndsAt?: string | null;
-            extendDays?: number;
-            featureOverrides?: any;
-        }
+        @Body() body: UpdateTenantSubscriptionDto,
+        @Request() req: any,
     ) {
-        return this.usersService.updateTenantSubscription(id, body);
+        return this.tenantsAdmin.updateSubscription(id, body, req.user.userId);
     }
 }

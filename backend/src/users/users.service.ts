@@ -1,31 +1,12 @@
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { User, Prisma } from '@prisma/client';
 import { UpdateSettingsDto } from './dto/update-settings.dto';
-import { RedisService } from '../redis/redis.service';
+import { parseFeatureOverrides } from './feature-overrides.util';
 
 @Injectable()
 export class UsersService {
-    constructor(
-        private prisma: PrismaService,
-        @Optional() private redis?: RedisService,
-    ) { }
-
-    private parseFeatureOverrides(raw: unknown): Record<string, any> {
-        if (!raw) return {};
-        if (typeof raw === 'string') {
-            try {
-                const parsed = JSON.parse(raw);
-                return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-            } catch {
-                return {};
-            }
-        }
-        if (typeof raw === 'object' && !Array.isArray(raw)) {
-            return { ...(raw as Record<string, any>) };
-        }
-        return {};
-    }
+    constructor(private prisma: PrismaService) { }
 
     async findAll(): Promise<User[]> {
         return this.prisma.user.findMany({
@@ -76,7 +57,7 @@ export class UsersService {
             : this.calculateEffectiveStatus(user);
 
         const planPermissions = await this.resolvePlanPermissions(effectivePlan);
-        const overrides = this.parseFeatureOverrides(user.featureOverrides);
+        const overrides = parseFeatureOverrides(user.featureOverrides);
 
         return {
             ...user,
@@ -125,131 +106,6 @@ export class UsersService {
         }
     }
 
-    async findTenants() {
-        return this.prisma.tenant.findMany({
-            include: {
-                _count: { select: { venues: true, members: true } }
-            },
-            orderBy: { createdAt: 'desc' }
-        });
-    }
-
-    async findTenantById(id: string) {
-        return this.prisma.tenant.findUnique({
-            where: { id },
-            include: {
-                venues: {
-                    select: {
-                        id: true,
-                        name: true,
-                        address: true,
-                        _count: { select: { fields: true } }
-                    }
-                },
-                members: {
-                    include: {
-                        user: {
-                            select: { id: true, email: true, name: true, role: true }
-                        }
-                    }
-                },
-                _count: {
-                    select: {
-                        venues: true,
-                        members: true,
-                    }
-                }
-            }
-        });
-    }
-
-    async updateTenantSubscription(id: string, data: {
-        plan?: string;
-        isActive?: boolean;
-        subscriptionEndsAt?: string | null;
-        extendDays?: number;
-        featureOverrides?: Record<string, any>;
-    }) {
-        const tenant = await this.prisma.tenant.findUnique({ where: { id } });
-        if (!tenant) {
-            throw new NotFoundException('Tenant no encontrado');
-        }
-
-        const updateData: any = {};
-
-        if (data.plan !== undefined) updateData.plan = data.plan;
-        if (data.isActive !== undefined) updateData.isActive = data.isActive;
-
-        if (data.subscriptionEndsAt !== undefined) {
-            updateData.subscriptionEndsAt = data.subscriptionEndsAt
-                ? new Date(data.subscriptionEndsAt)
-                : null;
-        }
-
-        if (data.extendDays && data.extendDays > 0) {
-            const base = tenant.subscriptionEndsAt && tenant.subscriptionEndsAt > new Date()
-                ? tenant.subscriptionEndsAt
-                : new Date();
-            const extended = new Date(base);
-            extended.setDate(extended.getDate() + data.extendDays);
-            updateData.subscriptionEndsAt = extended;
-        }
-
-        if (data.featureOverrides !== undefined) {
-            const incomingOverrides = this.parseFeatureOverrides(data.featureOverrides);
-            const adminMembers = await this.prisma.tenantMembership.findMany({
-                where: {
-                    tenantId: id,
-                    role: { in: ['OWNER', 'ADMIN'] },
-                },
-                include: {
-                    user: {
-                        select: { id: true, featureOverrides: true },
-                    },
-                },
-            });
-
-            for (const member of adminMembers) {
-                const existingOverrides = this.parseFeatureOverrides(member.user.featureOverrides);
-                const mergedOverrides: Record<string, any> = {
-                    ...incomingOverrides,
-                };
-                if (existingOverrides.dashboardLayouts !== undefined && mergedOverrides.dashboardLayouts === undefined) {
-                    mergedOverrides.dashboardLayouts = existingOverrides.dashboardLayouts;
-                }
-                if (existingOverrides.dashboardVersion !== undefined && mergedOverrides.dashboardVersion === undefined) {
-                    mergedOverrides.dashboardVersion = existingOverrides.dashboardVersion;
-                }
-                await this.prisma.user.update({
-                    where: { id: member.user.id },
-                    data: { featureOverrides: mergedOverrides },
-                });
-            }
-        }
-
-        const updatedTenant = await this.prisma.tenant.update({
-            where: { id },
-            data: updateData,
-            select: {
-                id: true,
-                name: true,
-                isActive: true,
-                plan: true,
-                subscriptionEndsAt: true,
-                updatedAt: true,
-            },
-        });
-
-        const members = await this.prisma.tenantMembership.findMany({
-            where: { tenantId: id },
-            select: { userId: true },
-        });
-        await this.redis?.invalidateUsersAuthCache(members.map((m) => m.userId));
-
-        return updatedTenant;
-    }
-
-
     async findOne(email: string): Promise<User | null> {
         return this.prisma.user.findUnique({ where: { email } });
     }
@@ -283,7 +139,7 @@ export class UsersService {
                 select: { featureOverrides: true },
             });
 
-            const existingOverrides = this.parseFeatureOverrides(existingUser?.featureOverrides);
+            const existingOverrides = parseFeatureOverrides(existingUser?.featureOverrides);
             const mergedOverrides: Record<string, any> = {
                 ...existingOverrides,
             };

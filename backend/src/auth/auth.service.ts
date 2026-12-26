@@ -10,6 +10,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import type { User } from '@prisma/client';
 import { enqueueBounded } from '../queues/enqueue.util';
+import { PlanAccessService } from '../plans/plan-access.service';
 import { LoginLimiterService } from './login-limiter.service';
 import { hashResetToken } from './password-reset.service';
 
@@ -32,6 +33,7 @@ export class AuthService {
         private prisma: PrismaService,
         private auditService: AuditService,
         private loginLimiter: LoginLimiterService,
+        private planAccess: PlanAccessService,
         @InjectQueue('email-queue') private emailQueue: Queue,
         @Optional() private redis?: RedisService,
     ) { }
@@ -262,6 +264,7 @@ export class AuthService {
             plan = 'FREE_TRIAL';
             tenantIsActive = true;
         } else {
+            await this.planAccess.assertPlanExists(plan, { onlyActive: true });
             tenantIsActive = false;
         }
 

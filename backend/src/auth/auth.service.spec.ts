@@ -32,9 +32,10 @@ describe('AuthService sessions', () => {
       consumePasswordAttempt: jest.fn(),
       clearPasswordAttempts: jest.fn(),
     };
+    const planAccess = { assertPlanExists: jest.fn() };
     const queue = { add: jest.fn().mockResolvedValue({}) };
     const service = new AuthService(
-      usersService as any, jwtService as any, prisma, {} as any, limiter as any, queue as any, redis as any,
+      usersService as any, jwtService as any, prisma, {} as any, limiter as any, planAccess as any, queue as any, redis as any,
     );
     return { service, prisma, redis, usersService, jwtService, limiter, queue };
   };

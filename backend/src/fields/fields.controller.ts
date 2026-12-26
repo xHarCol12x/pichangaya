@@ -1,12 +1,13 @@
 import { Controller, Get, Post, Body, Patch, Param, Delete, UseGuards, Query, Request } from '@nestjs/common';
 import { FieldsService } from './fields.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RequireTenantGuard } from '../auth/require-tenant.guard';
 import { TenantRoles, TenantRolesGuard } from '../auth/tenant-roles.guard';
 import { CreateFieldDto } from './dto/create-field.dto';
 import { UpdateFieldDto } from './dto/update-field.dto';
 
 @Controller('fields')
-@UseGuards(JwtAuthGuard, TenantRolesGuard)
+@UseGuards(JwtAuthGuard, RequireTenantGuard, TenantRolesGuard)
 export class FieldsController {
     constructor(private readonly fieldsService: FieldsService) { }
 

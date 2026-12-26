@@ -1,4 +1,4 @@
-import { IsEmail, IsString, IsNotEmpty, MinLength, IsOptional, Matches } from 'class-validator';
+import { IsEmail, IsString, IsNotEmpty, MinLength, MaxLength, IsOptional, Matches } from 'class-validator';
 
 export class RegisterDto {
     @IsEmail({}, { message: 'El correo electrónico proporcionado no es válido.' })
@@ -19,6 +19,7 @@ export class RegisterDto {
     phone?: string;
 
     @IsString({ message: 'El plan debe ser una cadena de texto.' })
+    @MaxLength(40)
     @IsOptional()
     plan?: string;
 }

@@ -1,12 +1,13 @@
 import { Controller, Get, Post, Body, Patch, Param, Delete, UseGuards, Request } from '@nestjs/common';
 import { VenuesService } from './venues.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RequireTenantGuard } from '../auth/require-tenant.guard';
 import { TenantRoles, TenantRolesGuard } from '../auth/tenant-roles.guard';
 import { CreateVenueDto } from './dto/create-venue.dto';
 import { UpdateVenueDto } from './dto/update-venue.dto';
 
 @Controller('venues')
-@UseGuards(JwtAuthGuard, TenantRolesGuard)
+@UseGuards(JwtAuthGuard, RequireTenantGuard, TenantRolesGuard)
 export class VenuesController {
     constructor(private readonly venuesService: VenuesService) { }
 
