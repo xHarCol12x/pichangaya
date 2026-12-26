@@ -5,14 +5,13 @@ import { UsersModule } from '../users/users.module';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { JwtStrategy } from './jwt.strategy';
-import { EmailModule } from '../email/email.module';
+import { LoginLimiterService } from './login-limiter.service';
 import { QueuesModule } from '../queues/queues.module';
 
 @Module({
     imports: [
         UsersModule,
         PassportModule,
-        EmailModule,
         QueuesModule,
         JwtModule.registerAsync({
             useFactory: () => {
@@ -27,7 +26,7 @@ import { QueuesModule } from '../queues/queues.module';
             },
         }),
     ],
-    providers: [AuthService, JwtStrategy],
+    providers: [AuthService, JwtStrategy, LoginLimiterService],
     controllers: [AuthController],
     exports: [AuthService],
 })

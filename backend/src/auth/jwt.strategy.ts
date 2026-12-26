@@ -9,6 +9,7 @@ interface CachedAuthUser {
     email: string;
     role: string;
     isActive: boolean;
+    sessions: Array<{ id: string }>;
     memberships: Array<{
         tenantId: string;
         role: string;
@@ -29,14 +30,6 @@ export const extractJwtFromRequest = ExtractJwt.fromExtractors([
         return typeof cookieToken === 'string' && cookieToken.length > 0 ? cookieToken : null;
     },
     ExtractJwt.fromAuthHeaderAsBearerToken(),
-    (req) => {
-        const reqPath = (req?.path || req?.originalUrl?.split('?')[0] || '').toString();
-        if (req?.method === 'GET' && reqPath === '/notifications/stream') {
-            const token = req?.query?.token;
-            return typeof token === 'string' && token.length > 0 ? token : null;
-        }
-        return null;
-    },
 ]);
 
 @Injectable()
@@ -58,11 +51,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     async validate(payload: any) {
+        // Tokens issued before sessions were tracked have no `sid`: the client renews them on this 401
+        const hasSession = (candidate: CachedAuthUser | null) =>
+            Boolean(payload.sid && candidate?.sessions?.some((s) => s.id === payload.sid));
+
         const cacheKey = `auth:user:${payload.sub}`;
         let user: CachedAuthUser | null =
             (await this.redis?.getJson<CachedAuthUser>(cacheKey)) ?? null;
 
-        if (!user) {
+        // A session missing from the cache may have just been opened
+        if (!hasSession(user)) {
             user = await this.prisma.user.findUnique({
                 where: { id: payload.sub },
                 select: {
@@ -70,6 +68,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
                     email: true,
                     role: true,
                     isActive: true,
+                    sessions: {
+                        where: { expiresAt: { gt: new Date() } },
+                        select: { id: true },
+                    },
                     memberships: {
                         select: {
                             tenantId: true,
@@ -94,6 +96,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
         if (!user || !user.isActive) {
             throw new UnauthorizedException('Cuenta no encontrada o desactivada.');
+        }
+
+        if (!hasSession(user)) {
+            throw new UnauthorizedException('La sesión fue cerrada. Inicia sesión nuevamente.');
         }
 
         let membership = user.memberships[0] ?? null;
@@ -122,6 +128,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
         return {
             userId: user.id,
+            sessionId: payload.sid as string,
             email: user.email,
             role: user.role,
             tenantId: membership?.tenantId ?? null,

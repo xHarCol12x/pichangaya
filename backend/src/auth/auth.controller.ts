@@ -59,8 +59,7 @@ export class AuthController {
             req.ip
         );
         this.setAuthCookies(res, result.access_token, result.refresh_token);
-        const { refresh_token, ...response } = result;
-        return response;
+        return { user: result.user };
     }
 
     @Throttle({ default: { ttl: 60000, limit: 10 } })
@@ -78,8 +77,7 @@ export class AuthController {
             req.ip
         );
         this.setAuthCookies(res, result.access_token, result.refresh_token);
-        const { refresh_token, ...response } = result;
-        return response;
+        return { user: result.user };
     }
 
     @Throttle({ default: { ttl: 60000, limit: 20 } })
@@ -98,15 +96,15 @@ export class AuthController {
             req.ip
         );
         this.setAuthCookies(res, result.access_token, result.refresh_token);
-        const { refresh_token, ...response } = result;
-        return response;
+        return { user: result.user };
     }
 
     @Throttle({ default: { ttl: 60000, limit: 10 } })
     @Post('forgot-password')
     @HttpCode(200)
-    async forgotPassword(@Body() body: ForgotPasswordDto) {
-        await this.authService.forgotPassword(body.email);
+    forgotPassword(@Body() body: ForgotPasswordDto) {
+        // Not awaited: how long it takes would reveal whether the account exists
+        void this.authService.forgotPassword(body.email);
         return { message: 'Si ese correo está registrado, recibirás las instrucciones en breve.' };
     }
 
@@ -131,7 +129,7 @@ export class AuthController {
             req.user.userId,
             body.currentPassword,
             body.newPassword,
-            req.cookies?.['refresh_token'],
+            req.user.sessionId,
         );
         return { message: 'Contraseña actualizada correctamente.' };
     }
@@ -150,10 +148,7 @@ export class AuthController {
         @Request() req: ExpressRequest,
         @Res({ passthrough: true }) res: ExpressResponse
     ) {
-        const token = req.cookies?.['refresh_token'];
-        if (token) {
-            await this.authService.logout(token);
-        }
+        await this.authService.logout(req.cookies?.['refresh_token'], req.cookies?.['access_token']);
         const clearOpts = getClearCookieOptions();
         res.clearCookie('access_token', clearOpts);
         res.clearCookie('refresh_token', clearOpts);
@@ -178,7 +173,6 @@ export class AuthController {
             req.user.userId,
         );
         this.setAuthCookies(res, result.access_token, result.refresh_token);
-        const { refresh_token, ...response } = result;
-        return response;
+        return { user: result.user };
     }
 }

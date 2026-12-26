@@ -20,7 +20,10 @@ import {
     PushUnsubscribeDto,
 } from './dto/notifications.dto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { Observable, fromEvent, interval, map, merge } from 'rxjs';
+import { Observable, fromEvent, interval, map, merge, takeUntil, timer } from 'rxjs';
+
+/** The browser reconnects by itself, and that checks the session again: a closed one stops receiving. */
+const MAX_STREAM_MS = 5 * 60 * 1000;
 
 @Controller('notifications')
 export class NotificationsController {
@@ -66,7 +69,7 @@ export class NotificationsController {
             map(() => ({ type: 'heartbeat', data: { ts: Date.now() } } as MessageEvent)),
         );
 
-        return merge(notifications$, heartbeat$);
+        return merge(notifications$, heartbeat$).pipe(takeUntil(timer(MAX_STREAM_MS)));
     }
 
     /** Webhook for n8n to inject a notification to a specific user */

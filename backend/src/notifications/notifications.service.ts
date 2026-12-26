@@ -12,6 +12,7 @@ import { PrismaService } from '../prisma.service';
 import * as webpush from 'web-push';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { RedisService } from '../redis/redis.service';
+import { enqueueBounded } from '../queues/enqueue.util';
 
 export const NOTIFICATIONS_PUBSUB_CHANNEL = 'pichangaya:notifications';
 
@@ -126,15 +127,13 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
 
         // 2. Enqueue Background Web Push delivery onto BullMQ
         if (this.notificationsQueue) {
-            try {
-                await this.notificationsQueue.add('web-push', { userId, payload });
-                return { queued: true };
-            } catch (err: any) {
-                this.logger.warn(
-                    `Failed to enqueue web-push job for user ${userId}, falling back to direct delivery: ${err?.message || err}`,
-                );
-                return this.deliverWebPush(userId, payload);
-            }
+            const queued = await enqueueBounded(
+                this.notificationsQueue,
+                'web-push',
+                { userId, payload },
+                this.logger,
+            );
+            if (queued) return { queued: true };
         }
 
         return this.deliverWebPush(userId, payload);

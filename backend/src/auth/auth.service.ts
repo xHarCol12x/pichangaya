@@ -1,155 +1,147 @@
-import { Injectable, UnauthorizedException, ConflictException, BadRequestException, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ConflictException, BadRequestException, NotFoundException, ForbiddenException, Logger, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { UsersService } from '../users/users.service';
 import { PrismaService } from '../prisma.service';
-import { EmailService } from '../email/email.service';
 import { AuditService } from '../audit/audit.service';
 import { RedisService } from '../redis/redis.service';
 import * as bcrypt from 'bcryptjs';
 import { randomUUID, createHash } from 'crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
+import type { User } from '@prisma/client';
+import { enqueueBounded } from '../queues/enqueue.util';
+import { LoginLimiterService } from './login-limiter.service';
+import { hashResetToken } from './password-reset.service';
+
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Compared when the account does not exist, so that answer takes as long as a wrong password. */
+const UNKNOWN_USER_HASH = bcrypt.hashSync(randomUUID(), 10);
+
+interface IssuedSession {
+    id: string;
+    refreshToken: string;
+}
 
 @Injectable()
 export class AuthService {
+    private readonly logger = new Logger(AuthService.name);
+
     constructor(
         private usersService: UsersService,
         private jwtService: JwtService,
         private prisma: PrismaService,
-        private emailService: EmailService,
         private auditService: AuditService,
+        private loginLimiter: LoginLimiterService,
         @InjectQueue('email-queue') private emailQueue: Queue,
         @Optional() private redis?: RedisService,
     ) { }
 
 
-    async validateUser(email: string, pass: string): Promise<any> {
-        console.log(`[STABILITY-LOG] Validation attempt for: ${email}`);
-        try {
-            if (!email) {
-                console.error('[STABILITY-LOG] Email is missing in validateUser');
-                throw new BadRequestException('El correo es obligatorio');
-            }
-            
-            const user = await this.usersService.findOne(email);
-            if (!user) {
-                console.log(`[STABILITY-LOG] User not found: ${email}`);
-                throw new UnauthorizedException('No encontramos ninguna cuenta con ese correo.');
-            }
-
-            console.log(`[STABILITY-LOG] User found in DB, comparing passwords...`);
-            const isMatch = await bcrypt.compare(pass, user.password);
-            if (!isMatch) {
-                console.log(`[STABILITY-LOG] Password mismatch for: ${email}`);
-                throw new UnauthorizedException('Contraseña incorrecta. Por favor verifica e intenta de nuevo.');
-            }
-
-            console.log(`[STABILITY-LOG] Password matches. Success for: ${email}`);
-            
-            return user;
-        } catch (err) {
-            console.error('[STABILITY-LOG] ERROR in validateUser:', err.message, err.stack);
-            throw err;
+    /** Every rejection looks and costs the same, so it does not reveal which accounts exist. */
+    async validateUser(email: string, pass: string): Promise<User> {
+        await this.loginLimiter.consumePasswordAttempt(email);
+        const user = await this.usersService.findOne(email);
+        const isMatch = await bcrypt.compare(pass, user?.password ?? UNKNOWN_USER_HASH);
+        if (!user || !isMatch) {
+            throw new UnauthorizedException('Correo o contraseña incorrectos.');
         }
+        await this.loginLimiter.clearPasswordAttempts(email);
+        return user;
     }
 
     private hashToken(token: string): string {
         return createHash('sha256').update(token).digest('hex');
     }
 
-    async createSession(userId: string, userAgent?: string, ip?: string) {
-        const refreshToken = randomUUID();
-        const tokenHash = this.hashToken(refreshToken);
-        
-        // Session valid for 7 days
-        const expiresAt = new Date();
-        expiresAt.setDate(expiresAt.getDate() + 7);
-
-        await this.prisma.session.create({
-            data: {
-                userId,
-                tokenHash,
-                userAgent,
-                ipAddress: ip,
-                expiresAt,
-            },
-        });
-
-        return refreshToken;
+    private newSessionExpiry(): Date {
+        return new Date(Date.now() + SESSION_TTL_MS);
     }
 
-    async login(user: any, userAgent?: string, ip?: string) {
-        console.log(`[STABILITY-LOG] Starting login construction for user: ${user.email}`);
-        try {
-            // Fetch user with memberships to get tenant info
-            const userWithMemberships = await this.prisma.user.findUnique({
-                where: { id: user.id },
-                include: { memberships: { include: { tenant: true } } },
-            });
+    async createSession(userId: string, userAgent?: string, ip?: string): Promise<IssuedSession> {
+        const refreshToken = randomUUID();
+        const { id } = await this.prisma.session.create({
+            data: {
+                userId,
+                tokenHash: this.hashToken(refreshToken),
+                userAgent,
+                ipAddress: ip,
+                expiresAt: this.newSessionExpiry(),
+            },
+            select: { id: true },
+        });
+        return { id, refreshToken };
+    }
 
-            const memberships = userWithMemberships?.memberships || [];
-            // Use the first tenant as the default context
-            const defaultMembership = memberships[0];
-            const defaultTenant = defaultMembership?.tenant ?? null;
+    async login(user: User, userAgent?: string, ip?: string) {
+        const session = await this.createSession(user.id, userAgent, ip);
+        return this.issueTokens(user, session);
+    }
 
-            const useTenantSource = user.role !== 'SUPER_ADMIN' && Boolean(defaultTenant);
-            const effectivePlan = useTenantSource ? defaultTenant!.plan : user.plan;
-            const effectiveSubscriptionEndsAt = useTenantSource
-                ? defaultTenant!.subscriptionEndsAt
-                : user.subscriptionEndsAt;
-            const isActuallyActive = useTenantSource
-                ? this.usersService.calculateEffectiveStatus(defaultTenant!)
-                : this.usersService.calculateEffectiveStatus(user);
+    private async issueTokens(user: User, session: IssuedSession) {
+        // Fetch user with memberships to get tenant info
+        const userWithMemberships = await this.prisma.user.findUnique({
+            where: { id: user.id },
+            include: { memberships: { include: { tenant: true } } },
+        });
 
-            const payload = {
+        const memberships = userWithMemberships?.memberships || [];
+        // Use the first tenant as the default context
+        const defaultMembership = memberships[0];
+        const defaultTenant = defaultMembership?.tenant ?? null;
+
+        const useTenantSource = user.role !== 'SUPER_ADMIN' && Boolean(defaultTenant);
+        const effectivePlan = useTenantSource ? defaultTenant!.plan : user.plan;
+        const effectiveSubscriptionEndsAt = useTenantSource
+            ? defaultTenant!.subscriptionEndsAt
+            : user.subscriptionEndsAt;
+        const isActuallyActive = useTenantSource
+            ? this.usersService.calculateEffectiveStatus(defaultTenant!)
+            : this.usersService.calculateEffectiveStatus(user);
+
+        const payload = {
+            email: user.email,
+            sub: user.id,
+            sid: session.id,
+            role: user.role,
+            plan: effectivePlan,
+            isActive: isActuallyActive,
+            subscriptionEndsAt: effectiveSubscriptionEndsAt
+                ? new Date(effectiveSubscriptionEndsAt).toISOString()
+                : null,
+            tenantId: defaultTenant?.id ?? null,
+            tenantRole: defaultMembership?.role ?? null,
+        };
+
+        const planObjPermissions = await this.usersService.resolvePlanPermissions(effectivePlan);
+
+        // Ensure featureOverrides is an object
+        let featureOverrides: any = user.featureOverrides || {};
+        if (typeof featureOverrides === 'string') {
+            try {
+                featureOverrides = JSON.parse(featureOverrides);
+            } catch (e) {
+                featureOverrides = {};
+            }
+        }
+
+        const accessToken = this.jwtService.sign(payload);
+
+        return {
+            access_token: accessToken,
+            refresh_token: session.refreshToken,
+            user: {
+                id: user.id,
                 email: user.email,
-                sub: user.id,
+                name: user.name,
                 role: user.role,
                 plan: effectivePlan,
                 isActive: isActuallyActive,
-                subscriptionEndsAt: effectiveSubscriptionEndsAt
-                    ? new Date(effectiveSubscriptionEndsAt).toISOString()
-                    : null,
+                subscriptionEndsAt: effectiveSubscriptionEndsAt,
                 tenantId: defaultTenant?.id ?? null,
-                tenantRole: defaultMembership?.role ?? null,
-            };
-
-            console.log(`[STABILITY-LOG] Payload constructed, fetching plan permissions...`);
-            const planObjPermissions = await this.usersService.resolvePlanPermissions(effectivePlan);
-
-            // Ensure featureOverrides is an object
-            let featureOverrides = user.featureOverrides || {};
-            if (typeof featureOverrides === 'string') {
-                try {
-                    featureOverrides = JSON.parse(featureOverrides);
-                } catch (e) {
-                    featureOverrides = {};
-                }
-            }
-
-            const accessToken = this.jwtService.sign(payload);
-            const refreshToken = await this.createSession(user.id, userAgent, ip);
-
-            return {
-                access_token: accessToken,
-                refresh_token: refreshToken,
-                user: {
-                    id: user.id,
-                    email: user.email,
-                    name: user.name,
-                    role: user.role,
-                    plan: effectivePlan,
-                    isActive: isActuallyActive,
-                    subscriptionEndsAt: effectiveSubscriptionEndsAt,
-                    tenantId: defaultTenant?.id ?? null,
-                    featureOverrides: featureOverrides,
-                    planPermissions: planObjPermissions,
-                },
-            };
-        } catch (err) {
-            console.error('[STABILITY-LOG] Fatal error during login payload construction:', err.message, err.stack);
-            throw err;
-        }
+                featureOverrides: featureOverrides,
+                planPermissions: planObjPermissions,
+            },
+        };
     }
 
     async refresh(token: string, userAgent?: string, ip?: string) {
@@ -164,20 +156,48 @@ export class AuthService {
             throw new UnauthorizedException('Sesión expirada o inválida');
         }
 
-        // Rotate atomically: of two concurrent refreshes only one consumes the old token
-        const { count } = await this.prisma.session.deleteMany({ where: { id: session.id } });
+        // Rotate atomically: of two concurrent refreshes only one consumes the old token. The session keeps
+        // its id, so requests already sent with the previous access token still work.
+        const refreshToken = randomUUID();
+        const { count } = await this.prisma.session.updateMany({
+            where: { id: session.id, tokenHash },
+            data: {
+                tokenHash: this.hashToken(refreshToken),
+                expiresAt: this.newSessionExpiry(),
+                userAgent,
+                ipAddress: ip,
+            },
+        });
         if (count === 0) {
             throw new UnauthorizedException('Sesión expirada o inválida');
         }
 
-        return this.login(session.user, userAgent, ip);
+        return this.issueTokens(session.user, { id: session.id, refreshToken });
     }
 
-    async logout(token: string) {
-        const tokenHash = this.hashToken(token);
-        await this.prisma.session.deleteMany({
-            where: { tokenHash },
-        });
+    /** Closes the session named by either cookie: one of them may have expired or be missing. */
+    async logout(refreshToken?: string, accessToken?: string): Promise<void> {
+        const session = refreshToken
+            ? await this.prisma.session.findUnique({
+                where: { tokenHash: this.hashToken(refreshToken) },
+                select: { id: true, userId: true },
+            })
+            : null;
+        const target = session ?? this.readSession(accessToken);
+        if (!target) return;
+
+        await this.prisma.session.deleteMany({ where: { id: target.id, userId: target.userId } });
+        await this.redis?.invalidateUserAuthCache(target.userId);
+    }
+
+    private readSession(accessToken?: string): { id: string; userId: string } | null {
+        if (!accessToken) return null;
+        try {
+            const { sid, sub } = this.jwtService.verify(accessToken, { ignoreExpiration: true });
+            return sid && sub ? { id: sid, userId: sub } : null;
+        } catch {
+            return null;
+        }
     }
 
     async impersonate(targetId: string, userAgent?: string, ip?: string, actorUserId?: string) {
@@ -268,49 +288,35 @@ export class AuthService {
             },
         });
 
-        try {
-            await this.emailQueue.add('send-email', {
-                type: 'welcome',
-                to: user.email,
-                data: { name: user.name || 'Usuario' }
-            });
-        } catch (err) {
-            console.error('[STABILITY-LOG] Error queueing welcome email:', err);
-        }
+        await enqueueBounded(
+            this.emailQueue,
+            'send-email',
+            { type: 'welcome', to: user.email, data: { name: user.name || 'Usuario' } },
+            this.logger,
+        );
 
         return this.login(user, userAgent, ip);
     }
 
+    /** Never throws: the caller answers the same whatever happens here. */
     async forgotPassword(email: string): Promise<void> {
-        const user = await this.usersService.findOne(email).catch(() => null);
-        if (!user) return; // Silent success for security
-
-        // Create new token valid for 1 hour
-        const token = randomUUID();
-        const expiresAt = new Date(Date.now() + 60 * 60 * 1000); 
-
-        // Invalidate previous tokens
-        await this.prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }).catch(() => null);
-
-        await this.prisma.passwordResetToken.create({
-            data: { token, userId: user.id, expiresAt },
-        });
-
-        const resetLink = `${process.env.FRONTEND_URL}/reset-password?token=${token}`;
-        
         try {
-            await this.emailQueue.add('send-email', {
-                type: 'password-reset',
-                to: user.email,
-                data: { link: resetLink }
-            });
-        } catch (err) {
-            console.error('[STABILITY-LOG] Error queueing reset email:', err);
+            if (!(await this.loginLimiter.tryConsume('reset', email))) return;
+            const user = await this.usersService.findOne(email);
+            if (!user) return;
+            await enqueueBounded(
+                this.emailQueue,
+                'send-email',
+                { type: 'password-reset', userId: user.id },
+                this.logger,
+            );
+        } catch (err: any) {
+            this.logger.error(`Password reset request failed: ${err?.message || err}`);
         }
     }
 
-
-    async resetPassword(token: string, newPassword: string): Promise<void> {
+    async resetPassword(rawToken: string, newPassword: string): Promise<void> {
+        const token = hashResetToken(rawToken);
         const record = await this.prisma.passwordResetToken.findUnique({ where: { token } });
 
         if (!record || record.used || new Date() > record.expiresAt) {
@@ -319,7 +325,7 @@ export class AuthService {
 
         const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-        await this.prisma.$transaction(async (tx) => {
+        const { email } = await this.prisma.$transaction(async (tx) => {
             const { count } = await tx.passwordResetToken.updateMany({
                 where: { token, used: false },
                 data: { used: true },
@@ -327,14 +333,17 @@ export class AuthService {
             if (count === 0) {
                 throw new BadRequestException('El link no es válido o ya ha expirado.');
             }
-            await tx.user.update({
+            const user = await tx.user.update({
                 where: { id: record.userId },
                 data: { password: hashedPassword },
+                select: { email: true },
             });
             await tx.session.deleteMany({ where: { userId: record.userId } });
+            return user;
         });
 
         await this.redis?.invalidateUserAuthCache(record.userId);
+        await this.loginLimiter.clearPasswordAttempts(email);
     }
 
     /** Changes the password and closes every session except the one making the request. */
@@ -342,8 +351,9 @@ export class AuthService {
         userId: string,
         currentPassword: string,
         newPassword: string,
-        currentRefreshToken?: string,
+        currentSessionId?: string,
     ): Promise<void> {
+        await this.loginLimiter.consumePasswordAttempt(userId);
         const user = await this.prisma.user.findUnique({
             where: { id: userId },
             select: { id: true, password: true },
@@ -352,15 +362,15 @@ export class AuthService {
             throw new BadRequestException('La contraseña actual no es correcta.');
         }
 
+        await this.loginLimiter.clearPasswordAttempts(userId);
+
         const hashedPassword = await bcrypt.hash(newPassword, 10);
         await this.prisma.$transaction(async (tx) => {
             await tx.user.update({ where: { id: userId }, data: { password: hashedPassword } });
             await tx.session.deleteMany({
                 where: {
                     userId,
-                    ...(currentRefreshToken
-                        ? { tokenHash: { not: this.hashToken(currentRefreshToken) } }
-                        : {}),
+                    ...(currentSessionId ? { id: { not: currentSessionId } } : {}),
                 },
             });
         });

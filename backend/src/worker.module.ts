@@ -5,6 +5,7 @@ import { PrismaModule } from './prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { buildRedisConnectionOptions } from './redis/redis.config';
 import { EmailModule } from './email/email.module';
+import { PasswordResetModule } from './auth/password-reset.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { EmailProcessor } from './queues/email.processor';
 import { NotificationsProcessor } from './queues/notifications.processor';
@@ -39,6 +40,7 @@ import { NotificationsProcessor } from './queues/notifications.processor';
       { name: 'notifications-queue' },
     ),
     EmailModule,
+    PasswordResetModule,
     NotificationsModule,
   ],
   providers: [EmailProcessor, NotificationsProcessor],

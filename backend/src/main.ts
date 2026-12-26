@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
+import { resolveTrustProxyHops } from './common/trust-proxy.util';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -10,9 +11,9 @@ async function bootstrap() {
   // Enable graceful shutdown hooks so Prisma disconnects cleanly on SIGTERM
   app.enableShutdownHooks();
 
-  // Trust first proxy hop (Railway / Nginx / Docker reverse proxy) and hide Express fingerprint
+  // Read the client address past the reverse proxies only, and hide the Express fingerprint
   const httpInstance = app.getHttpAdapter().getInstance();
-  httpInstance.set('trust proxy', 1);
+  httpInstance.set('trust proxy', resolveTrustProxyHops());
   httpInstance.disable('x-powered-by');
 
   // Lightweight security response headers

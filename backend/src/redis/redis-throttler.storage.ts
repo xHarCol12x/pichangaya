@@ -105,6 +105,12 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
     return this.incrementInMemory(namespacedKey, ttl, limit, blockDuration);
   }
 
+  async reset(key: string, throttlerName: string): Promise<void> {
+    const namespacedKey = `throttle:${throttlerName}:${key}`;
+    this.fallbackStore.delete(namespacedKey);
+    await this.redis.del(namespacedKey, `${namespacedKey}:blocked`);
+  }
+
   private incrementInMemory(
     key: string,
     ttl: number,

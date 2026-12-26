@@ -132,26 +132,53 @@ describe('JwtStrategy cookie-first token extraction', () => {
         expect(extractJwtFromRequest(req)).toBe('header-jwt-token');
     });
 
-    it('falls back to query.token strictly on GET /notifications/stream', () => {
-        const sseReq = {
-            cookies: {},
-            headers: {},
+    it('never reads the token from the query string, where logs and history keep it', () => {
+        const req = {
             method: 'GET',
             path: '/notifications/stream',
+            headers: {},
             query: { token: 'sse-jwt-token' },
         } as any;
-
-        const nonSseReq = {
-            cookies: {},
-            headers: {},
-            method: 'GET',
-            path: '/bookings',
-            query: { token: 'leaked-query-token' },
-        } as any;
-
-        expect(extractJwtFromRequest(sseReq)).toBe('sse-jwt-token');
-        expect(extractJwtFromRequest(nonSseReq)).toBeNull();
+        expect(extractJwtFromRequest(req)).toBeNull();
     });
+});
+
+describe('JwtStrategy session check', () => {
+    const activeUser = {
+        id: 'user-1', email: 'a@b.pe', role: 'ADMIN', isActive: true,
+        sessions: [{ id: 's-1' }],
+        memberships: [{
+            tenantId: 't-1', role: 'ADMIN',
+            tenant: { id: 't-1', isActive: true, plan: 'PRO', subscriptionEndsAt: null },
+        }],
+    };
+    const build = (cached: any, stored: any) => {
+        process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
+        const prisma = { user: { findUnique: jest.fn().mockResolvedValue(stored) } };
+        const redis = { getJson: jest.fn().mockResolvedValue(cached), setJson: jest.fn() };
+        return { prisma, strategy: new JwtStrategy(prisma as any, redis as any) };
+    };
+
+    it('accepts a token whose session is open, from the cache', async () => {
+        const { strategy, prisma } = build(activeUser, null);
+        await expect(strategy.validate({ sub: 'user-1', sid: 's-1', tenantId: 't-1' })).resolves.toMatchObject({
+            userId: 'user-1', sessionId: 's-1', tenantId: 't-1',
+        });
+        expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('looks in the database for a session the cache does not know yet', async () => {
+        const { strategy } = build({ ...activeUser, sessions: [] }, activeUser);
+        await expect(strategy.validate({ sub: 'user-1', sid: 's-1' })).resolves.toMatchObject({ sessionId: 's-1' });
+    });
+
+    it.each([['a closed session', 's-closed'], ['no session at all', undefined]])(
+        'rejects a token with %s',
+        async (_case, sid) => {
+            const { strategy } = build(null, activeUser);
+            await expect(strategy.validate({ sub: 'user-1', sid })).rejects.toThrow('La sesión fue cerrada');
+        },
+    );
 });
 
 describe('AuthController HttpOnly cookie hygiene', () => {
@@ -225,7 +252,6 @@ describe('AuthController HttpOnly cookie hygiene', () => {
         );
 
         expect(loginBody).toEqual({
-            access_token: 'access-jwt',
             user: { id: 'user-1', email: 'test@example.com' },
         });
         expect(res.cookie).toHaveBeenCalledWith(
@@ -239,10 +265,13 @@ describe('AuthController HttpOnly cookie hygiene', () => {
             getAuthCookieOptions(7 * 24 * 60 * 60 * 1000),
         );
 
-        await controller.logout({ cookies: { refresh_token: 'refresh-uuid' } } as any, res);
+        await controller.logout(
+            { cookies: { refresh_token: 'refresh-uuid', access_token: 'access-jwt' } } as any,
+            res,
+        );
 
         const expectedClearOpts = getClearCookieOptions();
-        expect(mockAuthService.logout).toHaveBeenCalledWith('refresh-uuid');
+        expect(mockAuthService.logout).toHaveBeenCalledWith('refresh-uuid', 'access-jwt');
         expect(res.clearCookie).toHaveBeenCalledWith('access_token', expectedClearOpts);
         expect(res.clearCookie).toHaveBeenCalledWith('refresh_token', expectedClearOpts);
     });
