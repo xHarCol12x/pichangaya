@@ -15,7 +15,7 @@ services:
   backend:
     build:
       context: ./backend
-      dockerfile: Dockerfile
+      target: development
     container_name: fieldiq-backend
     depends_on:
       - postgres
@@ -53,7 +53,7 @@ services:
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
+      target: development
     container_name: fieldiq-frontend
     depends_on:
       - backend

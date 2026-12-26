@@ -1,0 +1,151 @@
+# Production stack: docker compose -f docker-compose.prod.yml up -d --build
+# Only the frontend and the API publish ports, on this machine: put a reverse proxy with HTTPS in front.
+name: pichangaya-prod
+
+x-restart: &defaults
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql://${DB_USER:-postgres}:${DB_PASSWORD:?DB_PASSWORD is required}@postgres:5432/${DB_NAME:-fieldiq}?schema=public
+  DIRECT_URL: postgresql://${DB_USER:-postgres}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-fieldiq}?schema=public
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+  FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+  VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+  METRICS_TOKEN: ${METRICS_TOKEN:-}
+
+services:
+  postgres:
+    <<: *defaults
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME:-fieldiq}
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      retries: 12
+
+  redis:
+    <<: *defaults
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory-policy noeviction --requirepass ${REDIS_PASSWORD}
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      retries: 12
+
+  migrate:
+    build: { context: ./backend, target: migrate }
+    environment: *backend-env
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *defaults
+    build: { context: ./backend, target: production }
+    image: pichangaya-backend:${TAG:-latest}
+    init: true
+    environment:
+      <<: *backend-env
+      WORKER_ENABLED: "false"
+      PORT: 3001
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      BACKEND_URL: ${BACKEND_URL:?BACKEND_URL is required}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-}
+      AI_SERVICE_URL: http://ai-service:8000
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
+      AI_DEFAULT_TENANT_ID: ${AI_DEFAULT_TENANT_ID:-}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
+      MP_ACCESS_TOKEN: ${MP_ACCESS_TOKEN:-}
+      MP_WEBHOOK_SECRET: ${MP_WEBHOOK_SECRET:-}
+    ports: ["127.0.0.1:${API_PORT:-3001}:3001"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health/ready').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+
+  worker:
+    <<: *defaults
+    image: pichangaya-backend:${TAG:-latest}
+    # Built by api, so both always run the same code
+    pull_policy: never
+    init: true
+    command: ["node", "dist/worker.js"]
+    environment:
+      <<: *backend-env
+      WORKER_HEALTH_PORT: 3002
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health/ready').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+
+  ai-service:
+    <<: *defaults
+    build: ./ai-service
+    environment:
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+
+  frontend:
+    <<: *defaults
+    build:
+      context: ./frontend
+      target: production
+      args:
+        NEXT_PUBLIC_API_URL: ${BACKEND_URL}
+        NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+    init: true
+    environment:
+      NEXT_PUBLIC_API_URL: ${BACKEND_URL}
+    ports: ["127.0.0.1:${FRONTEND_PORT:-3000}:3000"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+
+  # Optional: docker compose -f docker-compose.prod.yml --profile monitoring up -d (needs METRICS_TOKEN)
+  prometheus:
+    <<: *defaults
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./monitoring:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    secrets: ["metrics_token"]
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+
+secrets:
+  metrics_token:
+    environment: METRICS_TOKEN
+
+volumes:
+  postgres_data:
+  redis_data:
+  prometheus_data:

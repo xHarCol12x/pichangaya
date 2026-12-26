@@ -1,0 +1,40 @@
+groups:
+  - name: pichangaya
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.job }} does not answer" }
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_request_duration_seconds_count{status=~"5.."}[5m]))
+            / sum(rate(http_request_duration_seconds_count[5m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "More than 5% of the requests fail" }
+
+      - alert: SlowRequests
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "5% of the requests take more than 1 second" }
+
+      - alert: QueuesUnavailable
+        expr: max(queue_backend_up) == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "Redis does not answer: emails and notifications are stopped" }
+
+      - alert: QueueBacklog
+        expr: max by (queue) (queue_jobs{state="waiting"}) > 100
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.queue }} is not keeping up" }
+
+      # Failed jobs are kept for 7 days, so this looks at new ones
+      - alert: JobsFailing
+        expr: max by (queue) (delta(queue_jobs{state="failed"}[15m])) > 5
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.queue }} jobs are failing" }
