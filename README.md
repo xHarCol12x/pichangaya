@@ -19,7 +19,7 @@
 
 - **📅 Reservas en Tiempo Real:** Calendario interactivo y gestión dinámica de horarios de canchas deportivas.
 - **🤖 Agentes Conversacionales en WhatsApp:** Integración con **Evolution API** y **n8n** para consulta de disponibilidad y reservas automáticas vía chat.
-- **📈 Predicción de Demanda con IA:** Microservicio en Python (FastAPI + Scikit-learn) que analiza el historial de reservas para pronosticar demanda y sugerir precios dinámicos.
+- **📈 Predicción de Demanda con IA:** Microservicio en Python (FastAPI + NumPy) que analiza el historial de reservas para pronosticar demanda y sugerir precios dinámicos.
 - **💳 Pasarelas de Pago Integradas:** Cobros automáticos y generación de enlaces de pago directo con **Mercado Pago** y **Stripe**.
 - **📊 Dashboard de Analíticas:** Paneles visuales interactivos con Recharts, estadísticas de facturación, tasa de ocupación y retención de clientes.
 - **🔔 Notificaciones Multicanal:** Web Push notifications a navegadores y correos transaccionales con **Resend**.
@@ -37,7 +37,7 @@
                                             ▼
 ┌─────────────────────────┐    ┌─────────────────────────┐    ┌─────────────────────────┐
 │  FastAPI (Python AI)    │◄───┤    NestJS 11 Backend    ├───►│  PostgreSQL Database    │
-│  (Demand Predictor ML)  │    │  (Prisma ORM + JWT)     │    │  (Prisma Schema)        │
+│  (Demand Predictor)     │    │  (Prisma ORM + JWT)     │    │  (Prisma Schema)        │
 └─────────────────────────┘    └────────────┬────────────┘    └─────────────────────────┘
                                             │ Event Triggers
                                             ▼
@@ -55,7 +55,7 @@
 |---|---|
 | **Frontend** | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, Recharts, Framer Motion, GSAP |
 | **Backend API** | NestJS 11, Prisma ORM 6, Passport JWT, Schedule (Cron), EventEmitter |
-| **Microservicio IA** | Python 3.10+, FastAPI, Scikit-learn, Pandas |
+| **Microservicio IA** | Python 3.10+, FastAPI, NumPy |
 | **Integraciones & Bots** | Evolution API (WhatsApp Gateway), n8n Workflow Engine, Resend, Mercado Pago SDK, Stripe SDK |
 | **Infraestructura** | PostgreSQL 15, Docker, Docker Compose, Redis |
 
@@ -116,6 +116,38 @@
    se descartan.
 
 ---
+
+## 🚢 Producción
+
+`docker-compose.prod.yml` levanta base de datos, Redis, migraciones, API, worker, servicio de IA y frontend con las imágenes de producción:
+
+```bash
+docker compose -f docker-compose.prod.yml build
+docker compose -f docker-compose.prod.yml up -d --wait
+```
+
+Los puertos solo escuchan en `127.0.0.1`: hace falta un proxy inverso con HTTPS delante del frontend y de la API.
+
+| Variable | Uso |
+| --- | --- |
+| `DB_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET` | Obligatorias |
+| `FRONTEND_URL`, `BACKEND_URL` | Obligatorias. URL públicas. `BACKEND_URL` queda dentro del frontend al construirlo: si cambia, hay que reconstruir la imagen |
+| `RESEND_API_KEY`, `MP_ACCESS_TOKEN` | Correo y pagos |
+| `COOKIE_DOMAIN`, `COOKIE_SAMESITE` | Si el frontend y la API están en dominios distintos |
+| `METRICS_TOKEN` | Da acceso a `/metrics`. Sin ella, la ruta responde 404 |
+| `API_PORT`, `FRONTEND_PORT`, `PROMETHEUS_PORT`, `TAG` | Opcionales |
+
+Fuera de Compose, la imagen de `backend/` arranca la API; el worker usa la misma imagen con `node dist/worker.js`, y las migraciones salen del target `migrate`. `WORKER_HEALTH_PORT` activa las rutas de salud y métricas del worker.
+
+### Monitoreo
+
+- `/health/live`: el proceso responde. `/health/ready`: 503 si no puede atender. La API sigue lista sin Redis (`degraded`); el worker no.
+- Los registros son JSON, una línea por petición, con el `requestId` que también viaja en la cabecera `X-Request-Id`.
+- Prometheus es opcional: `docker compose -f docker-compose.prod.yml --profile monitoring up -d`. Las reglas están en `monitoring/alerts.yml`. **Las alertas solo se ven en Prometheus**: falta conectar un canal de aviso.
+
+### Integración continua
+
+`.github/workflows/ci.yml` se ejecuta en cada pull request y en `main`: tipos, lint, pruebas, migraciones, pruebas de extremo a extremo y arranque de todas las imágenes. `lint:ci` solo falla con problemas nuevos; los anteriores están en `eslint-suppressions.json`.
 
 ## 👤 Autor
 
