@@ -44,6 +44,8 @@ model Tenant {
   updatedAt          DateTime           @updatedAt
   members            TenantMembership[]
   venues             Venue[]
+
+  @@index([isActive, subscriptionEndsAt])
 }
 
 model TenantMembership {
@@ -57,6 +59,7 @@ model TenantMembership {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, userId])
+  @@index([userId])
 }
 
 model Subscription {
@@ -83,6 +86,7 @@ model Session {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
 }
 
 model Venue {
@@ -99,6 +103,7 @@ model Venue {
   tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([tenantId, deletedAt])
 }
 
 model Field {
@@ -106,7 +111,7 @@ model Field {
   name         String
   type         String
   surface      String?
-  pricePerHour Float
+  pricePerHour Decimal   @db.Decimal(10, 2)
   venueId      String
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
@@ -115,6 +120,7 @@ model Field {
   venue        Venue     @relation(fields: [venueId], references: [id], onDelete: Cascade)
 
   @@index([venueId])
+  @@index([venueId, deletedAt])
 }
 
 model Client {
@@ -131,6 +137,7 @@ model Client {
   venue     Venue     @relation(fields: [venueId], references: [id], onDelete: Cascade)
 
   @@index([venueId])
+  @@index([venueId, deletedAt])
   @@index([phone])
 }
 
@@ -138,7 +145,7 @@ model Booking {
   id            String    @id @default(uuid())
   startTime     DateTime
   endTime       DateTime
-  totalPrice    Float
+  totalPrice    Decimal   @db.Decimal(10, 2)
   status        String
   paymentMethod String?
   userId        String
@@ -155,20 +162,26 @@ model Booking {
   user          User      @relation(fields: [userId], references: [id])
 
   @@index([fieldId, startTime, endTime])
+  @@index([fieldId, deletedAt, startTime, endTime])
   @@index([userId])
+  @@index([clientId])
   @@index([status])
 }
 
 model Payment {
   id            String   @id @default(uuid())
-  amount        Float
+  amount        Decimal  @db.Decimal(10, 2)
   status        String
-  transactionId String?
+  transactionId String?  @unique
   createdAt     DateTime @default(now())
   planCode      String?
   userId        String?
   booking       Booking?
   user          User?    @relation("UserPayments", fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
 }
 
 model ProcessedWebhook {
@@ -186,6 +199,9 @@ model AnalyticsLog {
   userId    String?
   metadata  Json?
   createdAt DateTime @default(now())
+
+  @@index([event, createdAt])
+  @@index([userId])
 }
 
 model AuditLog {
@@ -196,6 +212,10 @@ model AuditLog {
   userId     String?
   details    Json?
   createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+  @@index([userId])
 }
 
 model PasswordResetToken {
@@ -206,6 +226,9 @@ model PasswordResetToken {
   used      Boolean  @default(false)
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model SubscriptionPlan {
@@ -213,8 +236,8 @@ model SubscriptionPlan {
   code              String   @unique
   name              String
   description       String?
-  priceMensual      Float
-  priceAnual        Float
+  priceMensual      Decimal  @db.Decimal(10, 2)
+  priceAnual        Decimal  @db.Decimal(10, 2)
   limitVenues       Int      @default(1)
   limitFields       Int
   isActive          Boolean  @default(true)
@@ -231,7 +254,7 @@ model SubscriptionPlan {
 
 model TenantInvoice {
   id        String   @id @default(uuid())
-  amount    Float
+  amount    Decimal  @db.Decimal(10, 2)
   currency  String   @default("PEN")
   status    String   @default("PAID")
   userId    String
@@ -239,6 +262,9 @@ model TenantInvoice {
   paymentId String?
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([paymentId])
 }
 
 model PushSubscription {
@@ -249,6 +275,8 @@ model PushSubscription {
   auth      String
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 enum Role {

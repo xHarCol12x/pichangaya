@@ -6,18 +6,20 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "lint:ci": "eslint src --pass-on-unpruned-suppressions",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",
-    "@mercadopago/sdk-react": "^1.0.7",
-    "axios": "^1.13.5",
+    "@tanstack/react-query": "^5.108.9",
+    "axios": "^1.23.0",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
-    "framer-motion": "^12.34.3",
     "gsap": "^3.14.2",
     "lucide-react": "^0.575.0",
-    "next": "16.1.6",
+    "next": "16.5.3",
     "next-themes": "^0.4.6",
     "react": "19.2.3",
     "react-dom": "19.2.3",
@@ -36,7 +38,7 @@
     "@types/react-grid-layout": "^1.3.6",
     "@types/react-resizable": "^3.0.8",
     "eslint": "^9",
-    "eslint-config-next": "16.1.6",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4.2.4",
     "typescript": "5.9.3"
   }

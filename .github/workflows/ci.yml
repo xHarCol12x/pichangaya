@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 24
+  PNPM_VERSION: 12.17.0
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: backend } }
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env: { POSTGRES_PASSWORD: ci, POSTGRES_DB: ci }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://postgres:ci@localhost:5432/ci
+      DIRECT_URL: postgresql://postgres:ci@localhost:5432/ci
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: only-for-ci
+      FRONTEND_URL: http://localhost:3000
+      RESEND_API_KEY: disabled
+      MP_ACCESS_TOKEN: disabled
+      WORKER_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: "${{ env.NODE_VERSION }}", package-manager-cache: false }
+      - run: npm install -g pnpm@$PNPM_VERSION
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm prisma generate
+      - run: pnpm run typecheck
+      # Existing problems are recorded in eslint-suppressions.json: only new ones fail
+      - run: pnpm run lint:ci
+      - run: pnpm test
+      - run: pnpm prisma migrate deploy
+      - name: The migrations match the schema
+        run: pnpm prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+      - run: pnpm run test:e2e
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: "${{ env.NODE_VERSION }}", package-manager-cache: false }
+      - run: npm install -g pnpm@$PNPM_VERSION
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run lint:ci
+      - run: pnpm test
+
+  # Builds every production image and starts them together
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DB_PASSWORD: ci
+      REDIS_PASSWORD: ci
+      JWT_SECRET: only-for-ci
+      METRICS_TOKEN: only-for-ci
+      RESEND_API_KEY: disabled
+      MP_ACCESS_TOKEN: disabled
+      FRONTEND_URL: http://localhost:3000
+      BACKEND_URL: http://localhost:3001
+    steps:
+      - uses: actions/checkout@v5
+      - name: The alert rules are valid
+        run: docker run --rm -v "$PWD/monitoring:/etc/prometheus:ro" --entrypoint promtool prom/prometheus:v3.5.0 check rules /etc/prometheus/alerts.yml
+      - run: docker compose -f docker-compose.prod.yml build
+      - run: docker compose -f docker-compose.prod.yml up -d --wait --wait-timeout 180
+      - run: curl --fail --silent --show-error http://localhost:3001/health/ready
+      - run: curl --fail --silent --show-error --output /dev/null http://localhost:3000/login
+      - if: failure()
+        run: docker compose -f docker-compose.prod.yml logs --tail 100

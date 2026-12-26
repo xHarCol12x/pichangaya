@@ -12,7 +12,7 @@ Este servicio proporciona capacidades de predicción de la demanda para la plata
 - Python 3.10+
 - FastAPI
 - Uvicorn (Servidor ASGI)
-- Scikit-learn / Pandas (para análisis de datos y predicción)
+- NumPy (promedio ponderado y tendencia)
 
 ## 🚦 Primeros Pasos
 

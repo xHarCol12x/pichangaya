@@ -1,8 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 
 @Injectable()
 export class AuditService {
+    private readonly logger = new Logger(AuditService.name);
+
     constructor(private prisma: PrismaService) { }
 
     async log(action: string, entityId: string, entityType: string, userId?: string, details?: any) {
@@ -17,7 +19,7 @@ export class AuditService {
                 }
             });
         } catch (error) {
-            console.error('Failed to save audit log:', error);
+            this.logger.error(`Could not save audit log ${action}`, error instanceof Error ? error.stack : error);
         }
     }
 

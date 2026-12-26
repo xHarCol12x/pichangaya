@@ -2,11 +2,11 @@ import { Module } from '@nestjs/common';
 import { AnalyticsService } from './analytics.service';
 import { AnalyticsController } from './analytics.controller';
 import { HttpModule } from '@nestjs/axios';
-import { PrismaService } from '../prisma.service';
+import { PlansModule } from '../plans/plans.module';
 
 @Module({
-    imports: [HttpModule],
+    imports: [HttpModule, PlansModule],
     controllers: [AnalyticsController],
-    providers: [AnalyticsService, PrismaService],
+    providers: [AnalyticsService],
 })
 export class AnalyticsModule { }

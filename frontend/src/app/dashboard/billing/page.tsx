@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { gsap } from "gsap";
 import axios from "axios";
+import api, { users as usersApi } from "@/lib/api";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
@@ -69,16 +70,17 @@ function BillingContent() {
             .finally(() => setPlansLoading(false));
     }, []);
 
-    // Update local config instantly on return from gateway
+    // Sync verified server subscription state on return from payment gateway
     useEffect(() => {
         if (searchParams.get("status") === "success") {
-            const userStr = localStorage.getItem("fieldiq_user");
-            if (userStr) {
-                try {
-                    const usr = JSON.parse(userStr);
-                    localStorage.setItem("fieldiq_user", JSON.stringify({ ...usr, isActive: true, plan: "PRO" }));
-                } catch (e) { }
-            }
+            usersApi
+                .getMe()
+                .then((res) => {
+                    if (res.data) {
+                        localStorage.setItem("fieldiq_user", JSON.stringify(res.data));
+                    }
+                })
+                .catch((err) => console.error("Error refreshing user profile", err));
         }
     }, [searchParams]);
 
@@ -110,21 +112,17 @@ function BillingContent() {
     const handlePay = async () => {
         setStatus("loading");
         try {
-            const token = localStorage.getItem("fieldiq_token");
             const plan = plans.find((p: Plan) => p.code === selectedPlan);
             if (!plan) throw new Error("Plan no seleccionado");
 
-            const response = await axios.post(
-                `${API_URL}/mercadopago/create-preference`,
-                { 
-                    planCode: plan.code,
-                    interval: 'mensual' 
-                },
-                { headers: { Authorization: `Bearer ${token}` } }
-            );
+            const response = await api.post("/mercadopago/create-preference", {
+                planCode: plan.code,
+                interval: "mensual",
+            });
 
-            if (response.data.init_point || response.data.sandbox_init_point) {
-                window.location.href = response.data.init_point;
+            const checkoutUrl = response.data.init_point || response.data.sandbox_init_point;
+            if (checkoutUrl) {
+                window.location.href = checkoutUrl;
             } else {
                 throw new Error("No se pudo obtener el link de pago");
             }
@@ -252,7 +250,7 @@ function BillingContent() {
                             Potencia tu cuenta
                         </h1>
                         <p className="text-foreground/40 text-base max-w-md mx-auto">
-                            Sube de plan o extiende tu suscripción. Los días restantes se conservan.
+                            Sube de plan o extiende tu suscripción. Si renuevas el mismo plan, los días restantes se conservan.
                         </p>
                     </>
                 ) : (
@@ -364,6 +362,9 @@ function BillingContent() {
 
             {/* Pay button + trust */}
             <div className="plans-footer opacity-0 max-w-md mx-auto space-y-4">
+                <p className="text-center text-xs text-foreground/60">
+                    Si cambias de plan, el tiempo que te queda se convierte según el precio del nuevo plan.
+                </p>
                 <button
                     onClick={handlePay}
                     disabled={status === "loading" || !activePlan}

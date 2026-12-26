@@ -1,11 +1,25 @@
-import { IsOptional, IsString, IsObject } from 'class-validator';
+import { IsBoolean, IsIn, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class UpdateSettingsDto {
     @IsOptional()
+    @IsString()
+    @MaxLength(100)
+    name?: string;
+
+    @IsOptional()
+    @IsIn(['light', 'dark', 'system'])
+    themePreference?: string;
+
+    @IsOptional()
+    @IsBoolean()
+    emailNotifications?: boolean;
+
+    @IsOptional()
     @IsObject()
-    featureOverrides?: any;
+    dashboardLayouts?: Record<string, any>;
 
     @IsOptional()
     @IsString()
-    themePreference?: string;
+    @MaxLength(20)
+    dashboardVersion?: string;
 }

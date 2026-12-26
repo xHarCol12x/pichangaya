@@ -1,7 +1,6 @@
 "use client";
 
 import React from "react";
-import { motion } from "framer-motion";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
@@ -17,30 +16,37 @@ interface FloatingCardProps {
 
 const FloatingCard = ({ children, className, delay = 0 }: FloatingCardProps) => {
     return (
-        <motion.div
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ duration: 0.8, delay }}
-            className={className}
+        <div
+            className={cn("pl-floating-fade", className)}
+            style={{ animationDelay: `${delay}s` }}
         >
-            <motion.div
-                animate={{
-                    y: [0, -10, 0],
-                }}
-                transition={{
-                    duration: 4,
-                    repeat: Infinity,
-                    ease: "easeInOut",
-                    delay: delay * 0.5,
-                }}
+            <style>{`
+                @keyframes pl-card-fade-in {
+                    0% { opacity: 0; transform: translateY(20px); }
+                    100% { opacity: 1; transform: translateY(0); }
+                }
+                @keyframes pl-card-float {
+                    0%, 100% { transform: translateY(0); }
+                    50% { transform: translateY(-10px); }
+                }
+                .pl-floating-fade {
+                    opacity: 0;
+                    animation: pl-card-fade-in 0.8s ease-out forwards;
+                }
+                .pl-floating-bob {
+                    animation: pl-card-float 4s ease-in-out infinite;
+                }
+            `}</style>
+            <div
+                style={{ animationDelay: `${delay * 0.5}s` }}
                 className={cn(
-                    "glass p-4 rounded-2xl shadow-2xl flex items-center gap-4",
+                    "pl-floating-bob glass p-4 rounded-2xl shadow-2xl flex items-center gap-4",
                     "hover:border-accent/40 transition-colors duration-500"
                 )}
             >
                 {children}
-            </motion.div>
-        </motion.div>
+            </div>
+        </div>
     );
 };
 

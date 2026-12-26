@@ -4,7 +4,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { Zap, Crown, Rocket, Star, ChevronDown, Clock } from "lucide-react";
 import { gsap } from "gsap";
 import { useRouter } from "next/navigation";
-import { users } from "@/lib/api";
+import { useCurrentUser } from "@/hooks/useQueries";
 
 const planConfig: Record<string, {
     label: string;
@@ -48,67 +48,32 @@ const getDaysLeft = (endsAt: string) => {
     return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
 };
 
-// FIX 1: función limpia, sin bug de precedencia de operadores
 const canCollapse = (plan: string) => plan === "pro" || plan === "enterprise";
 
 const SubscriptionWidget = () => {
     const router = useRouter();
-    const [plan, setPlan] = useState<string | null>(null);
-    const [endsAt, setEndsAt] = useState<string | null>(null);
-    const [isActive, setIsActive] = useState<boolean>(true);
+    const { data: currentUser, isLoading } = useCurrentUser();
     const [collapsed, setCollapsed] = useState(false);
-    const [ready, setReady] = useState(false); // FIX 2: no bloquea render esperando API
     const cardRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
+    const hasAnimatedRef = useRef(false);
+
+    const plan = currentUser?.plan ? String(currentUser.plan).toLowerCase() : null;
+    const endsAt = currentUser?.subscriptionEndsAt || null;
+    const isActive = currentUser?.isActive ?? true;
+    const ready = !isLoading && Boolean(plan);
 
     useEffect(() => {
-        // Carga instantánea desde localStorage
-        try {
-            const stored = localStorage.getItem("fieldiq_user");
-            if (stored) {
-                const u = JSON.parse(stored);
-                setPlan(u.plan?.toLowerCase() || null);
-                setEndsAt(u.subscriptionEndsAt || null);
-                setIsActive(u.isActive ?? true);
-            }
-        } catch (_) { }
-        setReady(true);
-
-        // Refresca en segundo plano desde la BD
-        const fetchPlan = async () => {
-            try {
-                const res = await users.getMe();
-                const userPlan = res.data.plan?.toLowerCase() || null;
-                setPlan(userPlan);
-                setEndsAt(res.data.subscriptionEndsAt || null);
-                setIsActive(res.data.isActive ?? true);
-
-                // Sync localStorage
-                const stored = localStorage.getItem("fieldiq_user");
-                if (stored) {
-                    const parsed = JSON.parse(stored);
-                    localStorage.setItem("fieldiq_user", JSON.stringify({
-                        ...parsed,
-                        plan: userPlan,
-                        subscriptionEndsAt: res.data.subscriptionEndsAt,
-                        isActive: res.data.isActive,
-                    }));
-                }
-            } catch (_) { }
-        };
-        fetchPlan();
-    }, []);
-
-    useEffect(() => {
-        if (ready && cardRef.current) {
-            gsap.fromTo(cardRef.current,
+        if (ready && cardRef.current && !hasAnimatedRef.current) {
+            hasAnimatedRef.current = true;
+            gsap.fromTo(
+                cardRef.current,
                 { x: 80, opacity: 0 },
-                { x: 0, opacity: 1, duration: 0.6, ease: "power3.out", delay: 0.8 }
+                { x: 0, opacity: 1, duration: 0.6, ease: "power3.out", delay: 0.8 },
             );
         }
     }, [ready]);
 
-    // FIX 3: mide scrollHeight antes de animar la apertura
     const handleCollapse = () => {
         const el = contentRef.current;
         if (!el) return;
@@ -118,20 +83,26 @@ const SubscriptionWidget = () => {
         } else {
             gsap.set(el, { height: "auto", opacity: 1 });
             const fullHeight = el.scrollHeight;
-            gsap.fromTo(el,
+            gsap.fromTo(
+                el,
                 { height: 0, opacity: 0 },
                 {
-                    height: fullHeight, opacity: 1, duration: 0.35, ease: "power2.out",
-                    onComplete: () => { gsap.set(el, { height: "auto" }); }
-                }
+                    height: fullHeight,
+                    opacity: 1,
+                    duration: 0.35,
+                    ease: "power2.out",
+                    onComplete: () => {
+                        gsap.set(el, { height: "auto" });
+                    },
+                },
             );
         }
-        setCollapsed(c => !c);
+        setCollapsed((c) => !c);
     };
 
     if (!ready || !plan) return null;
 
-    const cfg = planConfig[plan] ?? planConfig["basic"];
+    const cfg = planConfig[plan] ?? planConfig.basic;
     const Icon = cfg.icon;
     const daysLeft = endsAt ? getDaysLeft(endsAt) : null;
     const isExpiringSoon = daysLeft !== null && daysLeft <= 7;
@@ -144,11 +115,9 @@ const SubscriptionWidget = () => {
         <div
             ref={cardRef}
             className="fixed bottom-6 right-6 z-40 w-64 opacity-0"
-            style={{ filter: `drop-shadow(0 8px 32px ${isExpiredOrSuspended ? 'rgba(239, 68, 68, 0.4)' : cfg.glow})` }}
+            style={{ filter: `drop-shadow(0 8px 32px ${isExpiredOrSuspended ? "rgba(239, 68, 68, 0.4)" : cfg.glow})` }}
         >
-            <div className={`relative rounded-2xl overflow-hidden bg-gradient-to-br ${isExpiredOrSuspended ? 'from-red-900 to-red-800' : cfg.gradient} border border-white/10`}>
-
-                {/* Header siempre visible */}
+            <div className={`relative rounded-2xl overflow-hidden bg-gradient-to-br ${isExpiredOrSuspended ? "from-red-900 to-red-800" : cfg.gradient} border border-white/10`}>
                 <div className="flex items-center justify-between px-4 py-3">
                     <div className="flex items-center gap-2">
                         <div className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center">
@@ -157,8 +126,7 @@ const SubscriptionWidget = () => {
                         <span className="text-white font-black text-sm text-shadow-sm">{cfg.label}</span>
                     </div>
 
-                    {/* Solo plan pro y enterprise pueden colapsar el widget */}
-                    {(plan === "pro" || plan === "enterprise") && (
+                    {canCollapse(plan) && (
                         <button
                             onClick={handleCollapse}
                             className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center transition-all"
@@ -171,10 +139,8 @@ const SubscriptionWidget = () => {
                     )}
                 </div>
 
-                {/* Contenido colapsable */}
                 <div ref={contentRef} className="overflow-hidden">
                     <div className="px-4 pb-4 space-y-3">
-
                         {isExpiredOrSuspended ? (
                             <div className="bg-red-500/20 rounded-xl p-3 border border-red-500/30">
                                 <div className="flex items-center gap-1.5 mb-1">

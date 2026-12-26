@@ -1,13 +1,24 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
-import { venues as venuesApi } from "@/lib/api";
+import React, {
+    createContext,
+    useContext,
+    useState,
+    useEffect,
+    useMemo,
+    useCallback,
+    ReactNode,
+} from "react";
+import { usePathname } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys, useCurrentUser, useVenuesQuery, type VenueItem } from "@/hooks/useQueries";
 
-interface Venue {
-    id: string;
-    name: string;
-    address: string;
-    description?: string;
+export interface Venue extends VenueItem {
+    stats?: {
+        fields: number;
+        clients: number;
+        bookings: number;
+    };
 }
 
 interface VenueContextType {
@@ -22,80 +33,75 @@ interface VenueContextType {
 const VenueContext = createContext<VenueContextType | undefined>(undefined);
 
 export function VenueProvider({ children }: { children: ReactNode }) {
-    const [venues, setVenues] = useState<Venue[]>([]);
-    const [selectedVenueId, setSelectedVenueIdState] = useState<string | null>(null);
-    const [isLoadingVenues, setIsLoadingVenues] = useState(true);
+    const pathname = usePathname();
+    const queryClient = useQueryClient();
+    const isDashboardRoute = pathname?.startsWith("/dashboard") ?? false;
 
-    const refreshVenues = async () => {
-        const token = typeof window !== 'undefined' ? localStorage.getItem("fieldiq_token") : null;
-        if (!token) {
-            setVenues([]);
-            setIsLoadingVenues(false);
-            return;
+    const { data: currentUser, isLoading: isLoadingUser } = useCurrentUser(isDashboardRoute);
+
+    const shouldLoadVenues = Boolean(
+        isDashboardRoute &&
+            currentUser &&
+            currentUser.role !== "SUPER_ADMIN" &&
+            currentUser.isActive,
+    );
+
+    const { data: fetchedVenues = [], isLoading: isFetchingVenues } = useVenuesQuery(shouldLoadVenues);
+    const venues: Venue[] = shouldLoadVenues ? fetchedVenues : [];
+
+    const [storedVenueId, setStoredVenueId] = useState<string | null>(() => {
+        if (typeof window === "undefined") return null;
+        return localStorage.getItem("fieldiq_selected_venue_id");
+    });
+
+    const selectedVenueId = useMemo(() => {
+        if (venues.length === 0) return null;
+        if (storedVenueId && venues.some((v) => v.id === storedVenueId)) {
+            return storedVenueId;
         }
-
-        setIsLoadingVenues(true);
-        try {
-            const res = await venuesApi.getAll();
-            const data = res.data;
-            
-            // Safety check: ensure userVenues is an array
-            const userVenues = Array.isArray(data) ? data : (data?.data || data?.venues || []);
-            
-            setVenues(userVenues);
-
-            // Set initial selected venue from localStorage or fallback to first one
-            const savedVenueId = localStorage.getItem("fieldiq_selected_venue_id");
-            if (savedVenueId && userVenues.find((v: Venue) => v.id === savedVenueId)) {
-                setSelectedVenueIdState(savedVenueId);
-            } else if (userVenues.length > 0) {
-                setSelectedVenueIdState(userVenues[0].id);
-                localStorage.setItem("fieldiq_selected_venue_id", userVenues[0].id);
-            }
-        } catch (error) {
-            console.error("Error loading venues in context", error);
-        } finally {
-            setIsLoadingVenues(false);
-        }
-    };
+        return venues[0].id;
+    }, [venues, storedVenueId]);
 
     useEffect(() => {
-        const token = typeof window !== 'undefined' ? localStorage.getItem("fieldiq_token") : null;
-        if (token && venues.length === 0) {
-            refreshVenues();
+        if (typeof window === "undefined") return;
+        if (selectedVenueId) {
+            localStorage.setItem("fieldiq_selected_venue_id", selectedVenueId);
+        }
+    }, [selectedVenueId]);
+
+    const setSelectedVenueId = useCallback((id: string) => {
+        setStoredVenueId(id);
+        if (typeof window !== "undefined") {
+            localStorage.setItem("fieldiq_selected_venue_id", id);
         }
     }, []);
 
-    // Listen for storage changes (like login)
-    useEffect(() => {
-        const handleStorageChange = (e: StorageEvent) => {
-            if (e.key === 'fieldiq_token' && e.newValue) {
-                refreshVenues();
-            }
-        };
-        window.addEventListener('storage', handleStorageChange);
-        return () => window.removeEventListener('storage', handleStorageChange);
-    }, []);
+    const refreshVenues = useCallback(async () => {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.venues });
+    }, [queryClient]);
 
-    const setSelectedVenueId = (id: string) => {
-        setSelectedVenueIdState(id);
-        localStorage.setItem("fieldiq_selected_venue_id", id);
-    };
+    const selectedVenue = useMemo(
+        () => venues.find((v) => v.id === selectedVenueId) || null,
+        [venues, selectedVenueId],
+    );
 
-    const selectedVenue = venues.find(v => v.id === selectedVenueId) || null;
+    const isLoadingVenues = shouldLoadVenues
+        ? isFetchingVenues
+        : isDashboardRoute && isLoadingUser;
 
-    return (
-        <VenueContext.Provider value={{
+    const value = useMemo<VenueContextType>(
+        () => ({
             selectedVenueId,
             selectedVenue,
             venues,
             setSelectedVenueId,
             isLoadingVenues,
-            refreshVenues
-        }}>
-            {children}
-        </VenueContext.Provider>
+            refreshVenues,
+        }),
+        [selectedVenueId, selectedVenue, venues, setSelectedVenueId, isLoadingVenues, refreshVenues],
     );
+
+    return <VenueContext.Provider value={value}>{children}</VenueContext.Provider>;
 }
 
 export function useVenue() {

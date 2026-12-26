@@ -17,6 +17,7 @@ export const metadata: Metadata = {
 };
 
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
+import { QueryProvider } from "@/providers/QueryProvider";
 import { TransitionProvider } from "@/components/ui/TransitionOverlay";
 import { SidebarProvider } from "@/context/SidebarContext";
 import { VenueProvider } from "@/context/VenueContext";
@@ -35,15 +36,17 @@ export default function RootLayout({
           defaultTheme="dark"
           enableSystem
         >
-          <TransitionProvider>
-            <LogoutProvider>
-              <VenueProvider>
-                <SidebarProvider>
-                  {children}
-                </SidebarProvider>
-              </VenueProvider>
-            </LogoutProvider>
-          </TransitionProvider>
+          <QueryProvider>
+            <TransitionProvider>
+              <LogoutProvider>
+                <VenueProvider>
+                  <SidebarProvider>
+                    {children}
+                  </SidebarProvider>
+                </VenueProvider>
+              </LogoutProvider>
+            </TransitionProvider>
+          </QueryProvider>
         </ThemeProvider>
 
         {/* PWA Service Worker Registration */}
