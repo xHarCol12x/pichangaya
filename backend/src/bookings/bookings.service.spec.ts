@@ -1,8 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BookingsService } from './bookings.service';
 import { PrismaService } from '../prisma.service';
+import { PlanAccessService } from '../plans/plan-access.service';
 import { Prisma } from '@prisma/client';
-import { ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
+import { ConflictException, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 
 describe('BookingsService', () => {
   let service: BookingsService;
@@ -24,7 +25,10 @@ describe('BookingsService', () => {
     $transaction: jest.fn(),
   };
 
+  const mockPlanAccess = { getMonthlyBookingLimit: jest.fn() };
+
   beforeEach(async () => {
+    mockPlanAccess.getMonthlyBookingLimit.mockResolvedValue(null);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         BookingsService,
@@ -32,6 +36,7 @@ describe('BookingsService', () => {
           provide: PrismaService,
           useValue: mockPrismaService,
         },
+        { provide: PlanAccessService, useValue: mockPlanAccess },
       ],
     }).compile();
 
@@ -449,6 +454,72 @@ describe('BookingsService', () => {
         status: 'CONFIRMED',
       });
       expect(data).not.toHaveProperty('totalPrice');
+    });
+  });
+
+  describe('write limits and locks', () => {
+    const booking = {
+      startTime: '2027-02-10T15:00:00.000Z',
+      endTime: '2027-02-10T16:00:00.000Z',
+      status: 'PENDING',
+      fieldId: 'field-1',
+    };
+
+    const buildTx = (count: number) => ({
+      $executeRaw: jest.fn(),
+      booking: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        count: jest.fn().mockResolvedValue(count),
+        create: jest.fn().mockResolvedValue({ id: 'b-1' }),
+      },
+      field: { findFirst: jest.fn().mockResolvedValue({ id: 'field-1', pricePerHour: 90 }) },
+      client: { findFirst: jest.fn() },
+    });
+    const useTx = (tx: any) =>
+      mockPrismaService.$transaction.mockImplementation(async (callback) => callback(tx));
+
+    it('locks the booking row before reading it on update', async () => {
+      const order: string[] = [];
+      useTx({
+        $executeRaw: jest.fn(async (sql: TemplateStringsArray) => {
+          order.push(sql.join('?').includes('FOR UPDATE') ? 'row-lock' : 'field-lock');
+        }),
+        booking: {
+          findFirst: jest.fn(async () => {
+            order.push('read');
+            return null;
+          }),
+        },
+      });
+      await expect(service.update('b-1', 'tenant-1', {})).rejects.toThrow(NotFoundException);
+      expect(order).toEqual(['row-lock', 'read']);
+    });
+
+    it('rejects a booking once the plan reached its limit for that month', async () => {
+      mockPlanAccess.getMonthlyBookingLimit.mockResolvedValue(50);
+      const tx = buildTx(50);
+      useTx(tx);
+      await expect(service.create('u', 'tenant-1', booking)).rejects.toThrow(ForbiddenException);
+      expect(tx.booking.create).not.toHaveBeenCalled();
+      expect(tx.booking.count.mock.calls[0][0].where.startTime).toEqual({
+        gte: new Date('2027-02-01T05:00:00.000Z'),
+        lt: new Date('2027-03-01T05:00:00.000Z'),
+      });
+    });
+
+    it('accepts a booking below the monthly limit', async () => {
+      mockPlanAccess.getMonthlyBookingLimit.mockResolvedValue(50);
+      useTx(buildTx(49));
+      await expect(service.create('u', 'tenant-1', booking)).resolves.toEqual({ id: 'b-1' });
+    });
+
+    it('rejects a phone that already holds the maximum of upcoming bookings', async () => {
+      const tx = buildTx(3);
+      useTx(tx);
+      await expect(
+        service.create('u', 'tenant-1', booking, { phone: '999', maxUpcoming: 3 }),
+      ).rejects.toThrow(ConflictException);
+      expect(tx.booking.create).not.toHaveBeenCalled();
     });
   });
 

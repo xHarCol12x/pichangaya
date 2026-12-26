@@ -50,6 +50,23 @@ export function isDatabaseBusyError(error: any): boolean {
   return error?.code === 'P2024' || error?.code === 'P2028';
 }
 
+async function lockKey(tx: Prisma.TransactionClient, key: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+}
+
+/** Serializes the bookings counted against a limit, so parallel requests cannot exceed it. */
+export async function lockBookingQuota(
+  tx: Prisma.TransactionClient,
+  quota: string,
+): Promise<void> {
+  await lockKey(tx, `booking-quota:${quota}`);
+}
+
+/** Locks a booking row so concurrent edits read each other's committed values. */
+export async function lockBookingRow(tx: Prisma.TransactionClient, id: string): Promise<void> {
+  await tx.$executeRaw`SELECT id FROM "Booking" WHERE id = ${id} FOR UPDATE`;
+}
+
 /**
  * Serializes schedule writes of one field until the transaction ends. Without it, concurrent
  * inserts wait on each other through the exclusion constraint and Postgres aborts them as deadlocks.
@@ -58,7 +75,7 @@ export async function lockFieldSchedule(
   tx: Prisma.TransactionClient,
   fieldId: string,
 ): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${fieldId}, 0))`;
+  await lockKey(tx, fieldId);
 }
 
 /**

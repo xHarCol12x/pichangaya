@@ -9,6 +9,12 @@ import { BookingsService } from '../bookings/bookings.service';
 import { CreateAiBookingDto } from './dto/create-ai-booking.dto';
 import { InstantRange, limaDayRange, toLimaIso } from '../common/lima-time.util';
 
+const HOUR_MS = 3_600_000;
+/** Limits for bookings made by the bot, which any WhatsApp user can reach. */
+const MAX_BOT_BOOKING_HOURS = 4;
+const MAX_BOT_DAYS_AHEAD = 60;
+const MAX_BOT_UPCOMING_BOOKINGS = 3;
+
 @Injectable()
 export class AiToolsService {
     constructor(
@@ -25,6 +31,23 @@ export class AiToolsService {
             (tenant.subscriptionEndsAt && new Date(tenant.subscriptionEndsAt) <= new Date())
         ) {
             throw new ForbiddenException('La suscripción de esta empresa está inactiva o ha expirado.');
+        }
+    }
+
+    private assertBotSchedule(start: Date, end: Date) {
+        const now = Date.now();
+        if (start.getTime() <= now) {
+            throw new BadRequestException('La reserva debe ser para una fecha y hora futuras.');
+        }
+        if (start.getTime() > now + MAX_BOT_DAYS_AHEAD * 24 * HOUR_MS) {
+            throw new BadRequestException(
+                `Solo se puede reservar con un máximo de ${MAX_BOT_DAYS_AHEAD} días de anticipación.`,
+            );
+        }
+        if (end.getTime() - start.getTime() > MAX_BOT_BOOKING_HOURS * HOUR_MS) {
+            throw new BadRequestException(
+                `La reserva no puede durar más de ${MAX_BOT_BOOKING_HOURS} horas.`,
+            );
         }
     }
 
@@ -135,6 +158,7 @@ export class AiToolsService {
         if (Number.isNaN(sTime.getTime()) || Number.isNaN(eTime.getTime()) || eTime <= sTime) {
             throw new BadRequestException('La hora de fin debe ser posterior a la hora de inicio.');
         }
+        this.assertBotSchedule(sTime, eTime);
 
         const venue = await this.prisma.venue.findFirst({
             where: { id: venueId, tenantId, deletedAt: null },
@@ -192,13 +216,18 @@ export class AiToolsService {
             }
         }
 
-        const booking = await this.bookingsService.create(tenantMember.userId, tenantId, {
-            startTime: sTime.toISOString(),
-            endTime: eTime.toISOString(),
-            status: 'PENDING',
-            fieldId,
-            clientId: client.id,
-        });
+        const booking = await this.bookingsService.create(
+            tenantMember.userId,
+            tenantId,
+            {
+                startTime: sTime.toISOString(),
+                endTime: eTime.toISOString(),
+                status: 'PENDING',
+                fieldId,
+                clientId: client.id,
+            },
+            { phone: clientPhone, maxUpcoming: MAX_BOT_UPCOMING_BOOKINGS },
+        );
 
         const hours = (eTime.getTime() - sTime.getTime()) / 3600000;
         const price =

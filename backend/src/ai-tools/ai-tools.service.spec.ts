@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AiToolsService } from './ai-tools.service';
 import { PrismaService } from '../prisma.service';
@@ -42,6 +43,7 @@ describe('AiToolsService', () => {
   };
 
   beforeEach(async () => {
+    jest.useFakeTimers({ now: new Date('2026-06-20T12:00:00.000Z'), advanceTimers: true });
     process.env.FRONTEND_URL = 'https://app.pichangalibre.xyz';
 
     const module: TestingModule = await Test.createTestingModule({
@@ -56,6 +58,7 @@ describe('AiToolsService', () => {
   });
 
   afterEach(() => {
+    jest.useRealTimers();
     jest.clearAllMocks();
   });
 
@@ -91,6 +94,9 @@ describe('AiToolsService', () => {
       status: 'PENDING',
       fieldId: 'field-1',
       clientId: 'client-1',
+    }, {
+      phone: '999111222',
+      maxUpcoming: 3,
     });
 
     expect(result).toEqual({
@@ -143,8 +149,34 @@ describe('AiToolsService', () => {
       status: 'PENDING',
       fieldId: 'field-1',
       clientId: 'client-raced',
+    }, {
+      phone: '988777666',
+      maxUpcoming: 3,
     });
     expect(result.bookingId).toBe('booking-race-ok');
+  });
+
+  it.each([
+    ['in the past', '2026-06-19T18:00:00.000Z', '2026-06-19T19:00:00.000Z'],
+    ['more than 60 days ahead', '2026-09-01T18:00:00.000Z', '2026-09-01T19:00:00.000Z'],
+    ['longer than 4 hours', '2026-07-01T10:00:00.000Z', '2026-07-01T14:30:00.000Z'],
+  ])('rejects a booking %s before writing anything', async (_case, startTime, endTime) => {
+    mockPrisma.venue.findFirst.mockResolvedValue(activeVenue);
+    await expect(
+      service.createBooking(
+        {
+          venueId: 'venue-1',
+          fieldId: 'field-1',
+          clientName: 'Ana',
+          clientPhone: '988777666',
+          startTime,
+          endTime,
+        },
+        'tenant-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+    expect(mockPrisma.client.create).not.toHaveBeenCalled();
+    expect(mockBookingsService.create).not.toHaveBeenCalled();
   });
 
   it('reports availability for the Lima day, including bookings that overlap its edges', async () => {

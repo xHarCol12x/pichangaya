@@ -1,7 +1,13 @@
-import { Injectable, ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, ConflictException, ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { Booking, Prisma } from '@prisma/client';
-import { lockFieldSchedule, runScheduleWriteWithRetry } from '../common/prisma-concurrency.util';
+import {
+    lockBookingQuota,
+    lockBookingRow,
+    lockFieldSchedule,
+    runScheduleWriteWithRetry,
+} from '../common/prisma-concurrency.util';
+import { PlanAccessService } from '../plans/plan-access.service';
 import { limaMonthRange } from '../common/lima-time.util';
 import { GetBookingsQueryDto } from './dto/get-bookings-query.dto';
 
@@ -16,6 +22,12 @@ export interface PaginatedBookingsResult {
     };
 }
 
+/** Caps the upcoming bookings one phone number can hold across the tenant. */
+export interface PhoneBookingLimit {
+    phone: string;
+    maxUpcoming: number;
+}
+
 /** Row cap for unpaginated reads that are not limited to a short date window. */
 const MAX_UNPAGINATED_BOOKINGS = 200;
 /** Windows up to this length are returned whole: truncating them would corrupt totals. */
@@ -23,7 +35,54 @@ const MAX_COMPLETE_WINDOW_MS = 124 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class BookingsService {
-    constructor(private prisma: PrismaService) { }
+    constructor(
+        private prisma: PrismaService,
+        private planAccess: PlanAccessService,
+    ) { }
+
+    private async assertMonthlyLimit(
+        tx: Prisma.TransactionClient,
+        tenantId: string,
+        startTime: Date,
+        limit: number,
+    ): Promise<void> {
+        await lockBookingQuota(tx, tenantId);
+        const month = limaMonthRange(startTime);
+        const count = await tx.booking.count({
+            where: {
+                deletedAt: null,
+                field: { deletedAt: null, venue: { tenantId, deletedAt: null } },
+                startTime: { gte: month.start, lt: month.end },
+            },
+        });
+        if (count >= limit) {
+            throw new ForbiddenException(
+                `Tu plan permite un máximo de ${limit} reservas por mes. Mejora tu suscripción.`,
+            );
+        }
+    }
+
+    private async assertPhoneLimit(
+        tx: Prisma.TransactionClient,
+        tenantId: string,
+        { phone, maxUpcoming }: PhoneBookingLimit,
+    ): Promise<void> {
+        await lockBookingQuota(tx, `${tenantId}:${phone}`);
+        const count = await tx.booking.count({
+            where: {
+                deletedAt: null,
+                status: { in: ['CONFIRMED', 'PENDING'] },
+                endTime: { gt: new Date() },
+                client: { phone },
+                field: { venue: { tenantId } },
+            },
+        });
+        if (count >= maxUpcoming) {
+            throw new ConflictException(
+                `Este número ya tiene ${maxUpcoming} reservas pendientes de jugar. No se pueden agregar más.`,
+            );
+        }
+    }
 
     private calculateAuthoritativeTotalPrice(
         startTime: Date,
@@ -180,6 +239,7 @@ export class BookingsService {
             fieldId: string;
             clientId?: string | null;
         },
+        phoneLimit?: PhoneBookingLimit,
     ): Promise<Booking> {
         const startTime = new Date(data.startTime);
         const endTime = new Date(data.endTime);
@@ -189,6 +249,7 @@ export class BookingsService {
         }
 
         const hasClientId = Boolean(data.clientId && data.clientId !== '');
+        const monthlyLimit = await this.planAccess.getMonthlyBookingLimit(tenantId);
 
         return runScheduleWriteWithRetry(
             this.prisma,
@@ -221,6 +282,13 @@ export class BookingsService {
                     if (!client) {
                         throw new NotFoundException('El cliente seleccionado no existe o no pertenece a tu organización.');
                     }
+                }
+
+                if (monthlyLimit !== null) {
+                    await this.assertMonthlyLimit(tx, tenantId, startTime, monthlyLimit);
+                }
+                if (phoneLimit) {
+                    await this.assertPhoneLimit(tx, tenantId, phoneLimit);
                 }
 
                 if (data.status !== 'CANCELLED') {
@@ -273,6 +341,7 @@ export class BookingsService {
         return runScheduleWriteWithRetry(
             this.prisma,
             async (tx) => {
+                await lockBookingRow(tx, id);
                 const existing = await tx.booking.findFirst({
                     where: {
                         id,
