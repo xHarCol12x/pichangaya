@@ -20,6 +20,13 @@ export interface ClientsQueryParams {
     limit?: number;
 }
 
+/** `proxy.ts` never sends this URL back to the dashboard, even if a rejected cookie is still there. */
+export const SESSION_EXPIRED_PATH = '/login?session=expired';
+
+export function isUnauthorizedError(error: unknown): boolean {
+    return axios.isAxiosError(error) && error.response?.status === 401;
+}
+
 let queryClientClearer: (() => void) | null = null;
 
 export function registerQueryClientClearer(fn: () => void): void {
@@ -128,10 +135,19 @@ api.interceptors.response.use(
                 }
 
                 processQueue(refreshError);
+                // Rate limits, outages and network errors say nothing about the session: keep it
+                if (!isUnauthorizedError(refreshError)) {
+                    return Promise.reject(refreshError);
+                }
+
+                // Only the API can remove its HttpOnly cookies
+                await axios
+                    .post(`${API_URL}/auth/logout`, {}, { withCredentials: true })
+                    .catch(() => undefined);
                 clearClientSession();
 
                 if (typeof window !== 'undefined' && !isPublicPath(window.location.pathname)) {
-                    window.location.href = '/login';
+                    window.location.href = SESSION_EXPIRED_PATH;
                 }
                 return Promise.reject(refreshError);
             } finally {

@@ -9,6 +9,7 @@ import SubscriptionWidget from "@/components/dashboard/SubscriptionWidget";
 import MobileNav from "@/components/dashboard/MobileNav";
 import CommandPalette from "@/components/ui/CommandPalette";
 import { queryKeys, useCurrentUser } from "@/hooks/useQueries";
+import { SESSION_EXPIRED_PATH, isUnauthorizedError } from "@/lib/api";
 
 export default function DashboardLayout({
     children,
@@ -18,7 +19,8 @@ export default function DashboardLayout({
     const router = useRouter();
     const pathname = usePathname();
     const queryClient = useQueryClient();
-    const { data: currentUser, isLoading, isError } = useCurrentUser(true);
+    const { data: currentUser, isLoading, isFetching, error, refetch } = useCurrentUser(true);
+    const isUnauthorized = isUnauthorizedError(error);
 
     // Handle return from MercadoPago checkout
     useEffect(() => {
@@ -34,10 +36,10 @@ export default function DashboardLayout({
 
     // Redirect unauthenticated users
     useEffect(() => {
-        if (isError || (!isLoading && !currentUser)) {
-            router.replace("/login");
+        if (isUnauthorized) {
+            router.replace(SESSION_EXPIRED_PATH);
         }
-    }, [isError, isLoading, currentUser, router]);
+    }, [isUnauthorized, router]);
 
     // Role and subscription status guard
     useEffect(() => {
@@ -64,6 +66,24 @@ export default function DashboardLayout({
             }
         }
     }, [currentUser, pathname, router]);
+
+    if (error && !isUnauthorized && !currentUser) {
+        return (
+            <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 px-6 text-center dark:bg-[#0e0e0e]">
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                    No pudimos cargar tu cuenta. Tu sesión sigue abierta; espera un momento e inténtalo de nuevo.
+                </p>
+                <button
+                    type="button"
+                    onClick={() => refetch()}
+                    disabled={isFetching}
+                    className="rounded-xl bg-accent px-5 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-50"
+                >
+                    {isFetching ? "Reintentando..." : "Reintentar"}
+                </button>
+            </div>
+        );
+    }
 
     if (isLoading || !currentUser) {
         return (

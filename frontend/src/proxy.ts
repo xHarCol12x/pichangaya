@@ -97,7 +97,10 @@ export function proxy(request: NextRequest) {
         return NextResponse.next();
     }
 
-    if ((pathname === "/login" || pathname === "/register") && hasAccessToken) {
+    // The API rejected this session: going back to the dashboard would loop
+    const isSessionExpired = request.nextUrl.searchParams.get("session") === "expired";
+
+    if (!isSessionExpired && (pathname === "/login" || pathname === "/register") && hasAccessToken) {
         return NextResponse.redirect(new URL("/dashboard", request.url));
     }
 

@@ -43,6 +43,10 @@ Close the eight severe findings of the 2026-12-25 audit.
 - Native review: unavailable (`gentle-ai` not on PATH).
 
 ## Found while verifying, not fixed
-- A rejected session that still has its `access_token` cookie loops between `/login` and `/dashboard`
-  (over 1,800 requests) until the rate limit. A 429 on `/users/me` also sends a signed-in user to `/login`.
 - `updateTenantSubscription` does not take the tenant lock, so a manual extension can still race with a payment.
+
+## Follow-up: session redirect loop (fixed)
+- On a rejected refresh the client asks the API to clear its cookies and opens `/login?session=expired`, which the proxy
+  never redirects. Before: over 1,800 requests. After: 4 requests and the login page stays.
+- A 429, 5xx or network error keeps the session and shows a retry screen instead of `/login`.
+- No frontend test runner exists, so this was checked in the browser and with curl against the proxy.
