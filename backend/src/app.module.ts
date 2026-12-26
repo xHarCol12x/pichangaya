@@ -22,6 +22,8 @@ import { AuditModule } from './audit/audit.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AiToolsModule } from './ai-tools/ai-tools.module';
 import { QueuesModule } from './queues/queues.module';
+import { ObservabilityModule } from './observability/observability.module';
+import { ObservabilityController } from './observability/observability.controller';
 import { BullModule } from '@nestjs/bullmq';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -83,8 +85,9 @@ import { DecimalSerializationInterceptor } from './common/interceptors/decimal-s
     NotificationsModule,
     AiToolsModule,
     QueuesModule,
+    ObservabilityModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, ObservabilityController],
   providers: [
     AppService,
     {

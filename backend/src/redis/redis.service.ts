@@ -80,6 +80,13 @@ export class RedisService implements OnModuleDestroy {
     return this.client?.status === 'ready';
   }
 
+  /** Throws when Redis does not answer. */
+  async ping(): Promise<void> {
+    const client = await this.ensureClientReady();
+    if (!client) throw new Error('Redis is not connected');
+    await client.ping();
+  }
+
   async getJson<T>(key: string): Promise<T | null> {
     try {
       const client = await this.ensureClientReady();

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { User, Prisma } from '@prisma/client';
 import { UpdateSettingsDto } from './dto/update-settings.dto';
@@ -6,6 +6,8 @@ import { parseFeatureOverrides } from './feature-overrides.util';
 
 @Injectable()
 export class UsersService {
+    private readonly logger = new Logger(UsersService.name);
+
     constructor(private prisma: PrismaService) { }
 
     async findAll(): Promise<User[]> {
@@ -101,7 +103,7 @@ export class UsersService {
             const planObj = await this.prisma.subscriptionPlan.findUnique({ where: { code: planCode } });
             return planObj?.permissions || {};
         } catch (e) {
-            console.error('[STABILITY-LOG] Error fetching plan permissions:', e);
+            this.logger.error('Could not read plan permissions', e instanceof Error ? e.stack : e);
             return {};
         }
     }

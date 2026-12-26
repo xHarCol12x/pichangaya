@@ -7,6 +7,7 @@ import { buildRedisConnectionOptions } from './redis/redis.config';
 import { EmailModule } from './email/email.module';
 import { PasswordResetModule } from './auth/password-reset.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { ObservabilityModule } from './observability/observability.module';
 import { EmailProcessor } from './queues/email.processor';
 import { NotificationsProcessor } from './queues/notifications.processor';
 
@@ -42,6 +43,7 @@ import { NotificationsProcessor } from './queues/notifications.processor';
     EmailModule,
     PasswordResetModule,
     NotificationsModule,
+    ObservabilityModule,
   ],
   providers: [EmailProcessor, NotificationsProcessor],
 })
