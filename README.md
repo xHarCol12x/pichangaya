@@ -82,6 +82,16 @@
    cp .env.example .env
    ```
 
+   Variables que debes revisar:
+
+   | Variable | Dónde | Para qué sirve |
+   | :--- | :--- | :--- |
+   | `REDIS_PASSWORD` | Docker Compose | **Obligatoria.** Contraseña de Redis. Usa solo letras y números. |
+   | `FRONTEND_URL` | API y worker | Necesaria para enviar los enlaces de restablecimiento de contraseña. |
+   | `TRUST_PROXY_HOPS` | API | Número de proxies delante de la API. `1` por defecto; usa `0` si los clientes llegan directo. |
+   | `WHATSAPP_WEBHOOK_TOKEN` | n8n | Secreto que Evolution API envía en la URL del webhook. |
+   | `PGADMIN_PASSWORD` | Docker Compose | Contraseña inicial de pgAdmin. |
+
 3. **Iniciar entorno con Docker Compose:**
    ```bash
    docker-compose up -d
@@ -92,8 +102,18 @@
    cd backend
    pnpm install
    npx prisma migrate dev
+   npx ts-node src/seed-plans.ts
    pnpm run seed
    ```
+
+   `seed` crea el super administrador con `SEED_SUPERADMIN_EMAIL` y `SEED_SUPERADMIN_PASSWORD` (mínimo 12
+   caracteres). Con `SEED_DEMO_DATA=true` y `SEED_DEMO_PASSWORD` crea también dos empresas de prueba; no se
+   permite en producción.
+
+5. **Conectar el bot de WhatsApp (opcional):**
+   Importa `n8n/ai_agent_workflow.json` y configura en Evolution API la URL del webhook con el token:
+   `http://<host-de-n8n>/webhook/whatsapp-webhook?token=<WHATSAPP_WEBHOOK_TOKEN>`. Los mensajes sin ese token
+   se descartan.
 
 ---
 

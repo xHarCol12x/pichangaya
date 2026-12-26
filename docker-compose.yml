@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
       POSTGRES_DB: ${DB_NAME:-fieldiq}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
@@ -26,10 +26,12 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_URL: ${REDIS_URL:-}
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       REDIS_TLS: ${REDIS_TLS:-false}
       WORKER_ENABLED: ${WORKER_ENABLED:-true}
       JWT_SECRET: ${JWT_SECRET}
+      # Clients reach this API directly, so X-Forwarded-For cannot be trusted
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
       AI_DEFAULT_TENANT_ID: ${AI_DEFAULT_TENANT_ID:-}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
@@ -73,16 +75,16 @@ services:
     environment:
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
   pgadmin:
     image: dpage/pgadmin4
     container_name: fieldiq-pgadmin
     environment:
       PGADMIN_DEFAULT_EMAIL: admin@fieldiq.com
-      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin}
     ports:
-      - "5050:80"
+      - "127.0.0.1:5050:80"
     depends_on:
       - postgres
     volumes:
@@ -91,9 +93,9 @@ services:
   redis:
     image: redis:7-alpine
     container_name: fieldiq-redis
-    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    command: redis-server --appendonly yes --maxmemory-policy noeviction --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
 
